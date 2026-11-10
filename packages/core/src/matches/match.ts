@@ -32,6 +32,9 @@ export interface MatchInput {
 
 export interface Match extends Required<Omit<MatchInput, "notes" | "playedAt">> {
   id: string;
+  /** Id da partida na Riot quando veio da API; null quando lançada à mão. */
+  externalId: string | null;
+  source: "manual" | "henrik";
   playerId: string;
   playedAt: string;
   notes: string;
@@ -64,9 +67,9 @@ export function kd(m: Pick<Match, "kills" | "deaths">): number {
   return m.deaths === 0 ? m.kills : Math.round((m.kills / m.deaths) * 100) / 100;
 }
 
-/** Só partidas de verdade (não deathmatch) contam para a avaliação de jogo. */
+/** Só partidas de verdade (não deathmatch nem modo extra) contam para a avaliação de jogo. */
 export function countsForEvaluation(m: Pick<MatchInput, "mode">): boolean {
-  return m.mode !== "deathmatch";
+  return m.mode !== "deathmatch" && m.mode !== "other";
 }
 
 /**

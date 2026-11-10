@@ -9,7 +9,8 @@ Regras do jogo em [`docs/VALORANT.md`](docs/VALORANT.md).
 - **Rank do System (E → S)** pela média dos atributos, com **−1 enquanto não for Radiant**.
 - **Daily Quest obrigatória em cadeia**: drones 10 min → bots (Vandal 5, Guardian 3, Sheriff 2) → 60 bots no difícil de Sheriff. Cada item só libera depois do anterior. Prazo na hora de dormir; se falhar, Penalty Zone.
 - **Missões semanais e desafios especiais** gerados para os atributos mais baixos.
-- **Partidas lançadas à mão** (K/D/A, ACS, HS%, ADR, first bloods, clutches). Campo vazio não conta.
+- **Partidas lançadas à mão ou importadas** pela HenrikDev API (K/D/A, ACS, HS%, ADR, first bloods). Campo vazio não conta.
+- **Comparação das últimas partidas** com as anteriores e **trava de rank**: o rank só sobe se as partidas não pioraram.
 - **Evolução gradual**: missões e partidas dão pontos de treino (TP) no atributo trabalhado. O +1 só acontece quando o treino paga o custo, que cresce perto do 100. No máximo +1 por atributo por dia.
 - **Histórico** de toda mudança de atributo e de rank, com o motivo. Conquistas, loja de recompensas com AP, ícone na bandeja, início com o Windows e lembretes antes do prazo.
 

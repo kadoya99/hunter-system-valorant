@@ -100,6 +100,11 @@ export function RankPanel({ d, busy, onSetValorant }: { d: Dashboard; busy: bool
         Média dos 10 atributos: <b className="text-ink">{num(r.average)}</b>
         {r.next ? <> · faltam {num(r.next.missing)} para {r.next.rank} calculado</> : null}
       </p>
+      {d.rankHold && (
+        <p className="mt-2 text-center text-xs" style={{ color: "var(--color-danger)" }}>
+          Rank {d.rankHold.target} segurado: {d.rankHold.gate.reason}. Veja a aba Partidas.
+        </p>
+      )}
       <div className="mt-3 flex gap-1" aria-label="Faixas de rank">
         {RANKS.map((k) => (
           <div key={k} className="flex-1 text-center text-[10px]" title={`${k}: média ${RANK_THRESHOLDS[k]}+`}>

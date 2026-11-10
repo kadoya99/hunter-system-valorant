@@ -15,6 +15,8 @@ export * from "./progression/estimate.ts";
 export * from "./quests/quest.ts";
 export * from "./quests/valorantQuests.ts";
 export * from "./matches/match.ts";
+export * from "./matches/henrik.ts";
+export * from "./matches/progress.ts";
 export * from "./daily/catalog.ts";
 export * from "./daily/daily.ts";
 export * from "./daily/reminders.ts";

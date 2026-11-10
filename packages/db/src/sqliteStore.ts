@@ -4,6 +4,7 @@ import {
   emptyAttributes,
   type Attribute,
   type DailyTotals,
+  type IntegrationSettings,
   type Player,
   type ProgressionEvent,
   type ProgressionState,
@@ -64,7 +65,7 @@ const nn = (v: unknown) => (v == null ? null : Number(v));
 
 function toMatch(r: Row): Match {
   return {
-    id: s(r.id), playerId: s(r.player_id), playedAt: s(r.played_at), mode: s(r.mode) as Match["mode"], map: s(r.map),
+    id: s(r.id), playerId: s(r.player_id), externalId: sn(r.external_id), source: (sn(r.source) ?? "manual") as Match["source"], playedAt: s(r.played_at), mode: s(r.mode) as Match["mode"], map: s(r.map),
     agent: s(r.agent), result: s(r.result) as Match["result"], kills: n(r.kills), deaths: n(r.deaths), assists: n(r.assists),
     roundsWon: nn(r.rounds_won), roundsLost: nn(r.rounds_lost), acs: nn(r.acs), hsPct: nn(r.hs_pct), adr: nn(r.adr),
     firstBloods: nn(r.first_bloods), clutches: nn(r.clutches), notes: s(r.notes), createdAt: s(r.created_at),
@@ -250,9 +251,9 @@ export class SqliteStore implements Store {
         async insert(m) {
           await db.run(
             `INSERT INTO matches (id, player_id, played_at, mode, map, agent, result, kills, deaths, assists, rounds_won, rounds_lost,
-               acs, hs_pct, adr, first_bloods, clutches, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               acs, hs_pct, adr, first_bloods, clutches, notes, created_at, external_id, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [m.id, m.playerId, m.playedAt, m.mode, m.map, m.agent, m.result, m.kills, m.deaths, m.assists, m.roundsWon, m.roundsLost,
-              m.acs, m.hsPct, m.adr, m.firstBloods, m.clutches, m.notes, m.createdAt],
+              m.acs, m.hsPct, m.adr, m.firstBloods, m.clutches, m.notes, m.createdAt, m.externalId, m.source],
           );
         },
         async list(playerId, limit) {
@@ -261,6 +262,28 @@ export class SqliteStore implements Store {
         async count(playerId) {
           const r = await db.get<{ c: number }>("SELECT COUNT(*) AS c FROM matches WHERE player_id = ?", [playerId]);
           return n(r?.c ?? 0);
+        },
+        async existsExternal(playerId, externalId) {
+          return (await db.get("SELECT 1 AS x FROM matches WHERE player_id = ? AND external_id = ?", [playerId, externalId])) != null;
+        },
+      },
+
+      integration: {
+        async get(playerId) {
+          const r = await db.get<Row>("SELECT * FROM integration_settings WHERE player_id = ?", [playerId]);
+          if (!r) return null;
+          return {
+            riotId: s(r.riot_id), region: s(r.region) as IntegrationSettings["region"], apiKey: s(r.api_key),
+            rankGate: n(r.rank_gate) === 1, lastImportAt: sn(r.last_import_at),
+          };
+        },
+        async save(playerId, x) {
+          await db.run(
+            `INSERT INTO integration_settings (player_id, riot_id, region, api_key, rank_gate, last_import_at) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(player_id) DO UPDATE SET riot_id = excluded.riot_id, region = excluded.region, api_key = excluded.api_key,
+               rank_gate = excluded.rank_gate, last_import_at = excluded.last_import_at`,
+            [playerId, x.riotId, x.region, x.apiKey, x.rankGate ? 1 : 0, x.lastImportAt],
+          );
         },
       },
 

@@ -5,6 +5,8 @@ import { errorMessage } from "../components/errors.ts";
 import { HistoryPanel } from "../components/HistoryPanel.tsx";
 import { ATTRIBUTE_LABEL } from "../components/labels.ts";
 import { MatchLog } from "../components/MatchLog.tsx";
+import { ProgressPanel, TrackerPanel } from "../components/TrackerPanel.tsx";
+import { fetchHenrikMatches } from "../platform/henrik.ts";
 import { NextMission } from "../components/NextMission.tsx";
 import { PlayerCard, RankPanel } from "../components/PlayerCard.tsx";
 import { QuestList } from "../components/QuestList.tsx";
@@ -108,6 +110,17 @@ export function Dashboard({ system, playerId }: Props) {
     return r !== undefined;
   }
 
+  async function importMatches() {
+    const r = await act(async () => {
+      const s = await system.getIntegration(playerId);
+      const json = await fetchHenrikMatches(s.riotId, s.region, s.apiKey);
+      return system.importHenrikMatches(playerId, json);
+    });
+    if (!r) return;
+    if (r.grant.rankChange || r.grant.gains.length || r.grant.achievements.length) celebrate(r.grant, "PARTIDAS IMPORTADAS");
+    else show({ kind: "reward", title: "PARTIDAS IMPORTADAS", lines: [`${r.imported.length} nova(s) · ${r.duplicates} já registrada(s)`, `+${r.grant.xp} XP`] });
+  }
+
   if (!d) return <div className="grid h-full place-items-center tag">[ Carregando status ]</div>;
 
   const t = d.training;
@@ -142,7 +155,16 @@ export function Dashboard({ system, playerId }: Props) {
       </header>
 
       {view === "shop" && <Shop system={system} playerId={playerId} show={show} onChanged={() => void refresh()} />}
-      {view === "matches" && <MatchLog d={d} busy={busy} onLog={logMatch} />}
+      {view === "matches" && (
+        <div className="grid gap-4">
+          <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
+            <TrackerPanel d={d} busy={busy} onImport={() => void importMatches()}
+              onSave={async (input) => (await act(async () => { await system.saveIntegration(playerId, input); return true; })) === true} />
+            <ProgressPanel d={d} />
+          </div>
+          <MatchLog d={d} busy={busy} onLog={logMatch} />
+        </div>
+      )}
       {view === "history" && <HistoryPanel d={d} />}
 
       {view === "missions" && (

@@ -36,6 +36,34 @@ fn remind(app: AppHandle, title: String, body: String, summon: bool) -> Result<(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+struct HttpResponse {
+    status: u16,
+    body: String,
+}
+
+/// GET na HenrikDev API. Só aceita esse endereço: a chave nunca vai para outro lugar.
+#[tauri::command]
+async fn henrik_get(url: String, api_key: String) -> Result<HttpResponse, String> {
+    if !url.starts_with("https://api.henrikdev.xyz/valorant/") {
+        return Err("Endereço não permitido".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .user_agent("HunterSystemValorant/0.2")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .get(&url)
+        .header("Authorization", api_key)
+        .send()
+        .await
+        .map_err(|e| format!("Sem conexão com a API: {e}"))?;
+    let status = res.status().as_u16();
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(HttpResponse { status, body })
+}
+
 /// Só registra o início automático na versão instalada. Rodar pelo
 /// `npm run desktop` ou direto da pasta `target` não mexe no registro.
 fn is_installed_build() -> bool {
@@ -96,7 +124,7 @@ pub fn run() {
                 api.prevent_close();
             }
         })
-        .invoke_handler(tauri::generate_handler![db::db_exec, db::db_run, db::db_all, remind])
+        .invoke_handler(tauri::generate_handler![db::db_exec, db::db_run, db::db_all, remind, henrik_get])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Hunter System Valorant");
 }

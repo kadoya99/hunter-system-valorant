@@ -4,12 +4,14 @@ import type { Clock, IdGenerator } from "../ports.ts";
 import { levelFromTotalXp, type LevelInfo } from "../progression/curve.ts";
 import type { ProgressionEvent } from "../progression/events.ts";
 import { applyEvent, project, type ProgressionState } from "../progression/projection.ts";
-import { rankStatus, type Rank, type RankStatus } from "../progression/ranks.ts";
+import { RANKS, rankStatus, type Rank, type RankStatus } from "../progression/ranks.ts";
 import { ATTRIBUTE_INFO, ATTRIBUTES, DEFAULT_BASELINE, isAttribute, ATTRIBUTE_MAX, type Attribute, type AttributeMap } from "../attributes.ts";
 import { DEFAULT_TRAINING, pendingGains, trainingProgress, type AttributeGain, type TrainingConfig } from "../progression/training.ts";
 import { ACHIEVEMENTS, newlyMet, type AchievementDef } from "../progression/achievements.ts";
 import { applyDailySoftCap } from "../progression/rewards.ts";
 import { evaluateMatch, matchXp, summarizeMatches, validateMatch, type Match, type MatchGain, type MatchInput, type MatchSummary } from "../matches/match.ts";
+import { HENRIK_REGIONS, parseHenrikMatches, parseRiotId } from "../matches/henrik.ts";
+import { compareRecent, rankGate, type ProgressComparison, type RankGateCheck } from "../matches/progress.ts";
 import { pickSpecial, pickWeekly, type QuestTemplate } from "../quests/valorantQuests.ts";
 import { DEFAULT_REWARDS, type RewardConfig } from "../progression/rewards.ts";
 import {
@@ -66,7 +68,7 @@ import {
   type RewardTransaction,
   type ShopLock,
 } from "../economy/shop.ts";
-import type { Player, RankChange, Store, SystemNotification, UnitOfWork } from "./store.ts";
+import type { IntegrationSettings, Player, RankChange, Store, SystemNotification, UnitOfWork } from "./store.ts";
 
 /** Sobe quando uma regra de cálculo de XP/AP mudar. Fica gravado em cada evento. */
 export const RULE_VERSION = 1;
@@ -112,6 +114,27 @@ export interface Grant {
   gains: AttributeGain[];
   rankChange: RankChange | null;
   achievements: AchievementDef[];
+}
+
+export interface ImportResult {
+  imported: Match[];
+  duplicates: number;
+  skipped: { externalId: string | null; reason: string }[];
+  grant: Grant;
+}
+
+export interface IntegrationView {
+  riotId: string;
+  region: IntegrationSettings["region"];
+  hasKey: boolean;
+  rankGate: boolean;
+  lastImportAt: string | null;
+}
+
+/** Rank que já seria o novo, mas está segurado pela trava de partidas. */
+export interface RankHold {
+  target: Rank;
+  gate: RankGateCheck;
 }
 
 export interface MatchLogResult {
@@ -174,6 +197,9 @@ export interface Dashboard {
   special: Quest | null;
   matchSummary: MatchSummary;
   recentMatches: Match[];
+  progress: ProgressComparison;
+  rankHold: RankHold | null;
+  integration: IntegrationView;
   history: HistoryEntry[];
   rankChanges: RankChange[];
   achievements: AchievementView[];
@@ -312,7 +338,7 @@ export class HunterSystem {
    */
   private async grant(
     uow: UnitOfWork, player: Player, events: ProgressionEvent[],
-    opts: { convertTraining?: boolean; checkAchievements?: boolean; rankReason?: string } = {},
+    opts: { convertTraining?: boolean; checkAchievements?: boolean; rankReason?: string; recheckRank?: boolean } = {},
   ): Promise<Grant> {
     const before = await uow.progression.getState(player.id);
     const levelBefore = levelFromTotalXp(before.totalXp).level;
@@ -343,7 +369,8 @@ export class HunterSystem {
 
     // 2. Rank (média dos atributos, −1 sem Radiant).
     const rankChange = await this.syncRank(uow, player, state.stats,
-      opts.rankReason ?? (gains.length ? `Evolução: ${gains.map((g) => g.reason).join("; ")}` : "Recalculado"));
+      opts.rankReason ?? (gains.length ? `Evolução: ${gains.map((g) => g.reason).join("; ")}` : "Recalculado"),
+      opts.rankReason === undefined);
 
     // 3. Conquistas. Podem dar XP, que pode liberar a conquista de level: repete até estabilizar.
     const achievements: AchievementDef[] = [];
@@ -390,11 +417,34 @@ export class HunterSystem {
     };
   }
 
-  /** Recalcula o rank e registra a mudança, se houver. */
-  private async syncRank(uow: UnitOfWork, player: Player, stats: AttributeMap, reason: string): Promise<RankChange | null> {
+  private async integrationOf(uow: UnitOfWork, playerId: string): Promise<IntegrationSettings> {
+    return (await uow.integration.get(playerId)) ?? { riotId: "", region: "br", apiKey: "", rankGate: true, lastImportAt: null };
+  }
+
+  /** Trava de rank: só vale para subida por evolução e se estiver ligada. */
+  private async rankHoldFor(uow: UnitOfWork, player: Player, target: Rank): Promise<RankHold | null> {
+    if (RANKS.indexOf(target) <= RANKS.indexOf(player.rank)) return null;
+    if (!(await this.integrationOf(uow, player.id)).rankGate) return null;
+    const gate = rankGate(compareRecent(await uow.matches.list(player.id, 2 * 10 + 50)));
+    return gate.allowed ? null : { target, gate };
+  }
+
+  /**
+   * Recalcula o rank e registra a mudança, se houver. Subida por evolução
+   * passa pela trava das partidas; Despertar e Radiant não.
+   */
+  private async syncRank(uow: UnitOfWork, player: Player, stats: AttributeMap, reason: string, gated = false): Promise<RankChange | null> {
     const fresh = (await uow.players.get(player.id)) ?? player;
     const st = rankStatus(stats, fresh.radiant);
     if (st.final === fresh.rank) return null;
+    if (gated) {
+      const hold = await this.rankHoldFor(uow, fresh, st.final);
+      if (hold) {
+        await uow.notifications.insert(this.notification(player.id, "warning", `Rank ${st.final} segurado`,
+          `Os atributos já dão rank ${st.final}, mas ele só sobe com as partidas confirmando. ${hold.gate.reason}.`));
+        return null;
+      }
+    }
     const change: RankChange = {
       id: this.deps.ids.next(), playerId: player.id, fromRank: fresh.rank, toRank: st.final, calculated: st.calculated,
       average: st.average, radiant: fresh.radiant, reason, at: this.now().toISOString(),
@@ -427,40 +477,118 @@ export class HunterSystem {
     });
   }
 
+  /** Grava a partida e devolve os eventos de XP e treino que ela gera. Não concede ainda. */
+  private async recordMatch(
+    uow: UnitOfWork, player: Player, input: MatchInput, xpSoFarToday: number,
+    origin: { externalId: string | null; source: Match["source"] },
+  ): Promise<{ match: Match; evaluation: MatchGain[]; events: ProgressionEvent[]; xp: number }> {
+    const now = this.now();
+    const match: Match = {
+      id: this.deps.ids.next(), playerId: player.id, externalId: origin.externalId, source: origin.source,
+      playedAt: input.playedAt ? new Date(input.playedAt).toISOString() : now.toISOString(),
+      mode: input.mode, map: input.map.trim().slice(0, 30), agent: input.agent.trim().slice(0, 30), result: input.result,
+      kills: input.kills, deaths: input.deaths, assists: input.assists,
+      roundsWon: input.roundsWon ?? null, roundsLost: input.roundsLost ?? null, acs: input.acs ?? null,
+      hsPct: input.hsPct ?? null, adr: input.adr ?? null, firstBloods: input.firstBloods ?? null, clutches: input.clutches ?? null,
+      notes: (input.notes ?? "").trim().slice(0, 300), createdAt: now.toISOString(),
+    };
+    await uow.matches.insert(match);
+    const evaluation = evaluateMatch(match);
+    const xp = applyDailySoftCap(matchXp(match), xpSoFarToday, this.deps.rewards ?? DEFAULT_REWARDS);
+    const key = `match:${match.id}`;
+    const where = `${origin.source === "henrik" ? "Partida importada" : "Partida lançada"}: ${match.agent} em ${match.map}`;
+    const events: ProgressionEvent[] = [];
+    if (xp > 0) events.push(this.sysEvent(player, { type: "xp_granted", amount: xp, attribute: null, sourceType: "match", sourceId: match.id, idempotencyKey: `${key}:xp`, reason: where }));
+    const byAttr = new Map<Attribute, MatchGain[]>();
+    for (const g of evaluation) byAttr.set(g.attribute, [...(byAttr.get(g.attribute) ?? []), g]);
+    for (const [attr, list] of byAttr) {
+      events.push(this.sysEvent(player, {
+        type: "train_granted", amount: list.reduce((acc, g) => acc + g.tp, 0), attribute: attr, sourceType: "match", sourceId: match.id,
+        idempotencyKey: `${key}:train:${attr}`, reason: list.map((g) => g.reason).join(" · "),
+      }));
+    }
+    return { match, evaluation, events, xp };
+  }
+
   /** Lança uma partida. As estatísticas vêm do jogador; o System só aplica as regras de avaliação. */
   async logMatch(playerId: string, input: MatchInput): Promise<MatchLogResult> {
     validateMatch(input);
     return this.deps.store.transaction(async (uow) => {
       const player = await this.mustPlayer(uow, playerId);
-      const now = this.now();
-      const match: Match = {
-        id: this.deps.ids.next(), playerId, playedAt: input.playedAt ? new Date(input.playedAt).toISOString() : now.toISOString(),
-        mode: input.mode, map: input.map.trim().slice(0, 30), agent: input.agent.trim().slice(0, 30), result: input.result,
-        kills: input.kills, deaths: input.deaths, assists: input.assists,
-        roundsWon: input.roundsWon ?? null, roundsLost: input.roundsLost ?? null, acs: input.acs ?? null,
-        hsPct: input.hsPct ?? null, adr: input.adr ?? null, firstBloods: input.firstBloods ?? null, clutches: input.clutches ?? null,
-        notes: (input.notes ?? "").trim().slice(0, 300), createdAt: now.toISOString(),
-      };
-      await uow.matches.insert(match);
-      const evaluation = evaluateMatch(match);
       const today = await uow.progression.dailyTotals(playerId, this.gameDay(player));
-      const xp = applyDailySoftCap(matchXp(match), today.xp, this.deps.rewards ?? DEFAULT_REWARDS);
-      const key = `match:${match.id}`;
-      const where = `Partida lançada: ${match.agent} em ${match.map}`;
-      const events: ProgressionEvent[] = [];
-      if (xp > 0) events.push(this.sysEvent(player, { type: "xp_granted", amount: xp, attribute: null, sourceType: "match", sourceId: match.id, idempotencyKey: `${key}:xp`, reason: where }));
-      const byAttr = new Map<Attribute, MatchGain[]>();
-      for (const g of evaluation) byAttr.set(g.attribute, [...(byAttr.get(g.attribute) ?? []), g]);
-      for (const [attr, list] of byAttr) {
-        events.push(this.sysEvent(player, {
-          type: "train_granted", amount: list.reduce((acc, g) => acc + g.tp, 0), attribute: attr, sourceType: "match", sourceId: match.id,
-          idempotencyKey: `${key}:train:${attr}`, reason: list.map((g) => g.reason).join(" · "),
-        }));
-      }
-      const g = await this.grant(uow, player, events);
+      const { match, evaluation, events } = await this.recordMatch(uow, player, input, today.xp, { externalId: null, source: "manual" });
+      const g = await this.grant(uow, player, events, { recheckRank: true });
       await uow.notifications.insert(this.notification(playerId, "reward", "Partida registrada",
         evaluation.length ? `${evaluation.length} critério(s) atingido(s). +${g.xp} XP.` : `Nenhum critério atingido. +${g.xp} XP pelo registro.`));
       return { match, evaluation, grant: g };
+    });
+  }
+
+  /* ───────────── integração HenrikDev ───────────── */
+
+  async getIntegration(playerId: string): Promise<IntegrationSettings> {
+    return this.deps.store.read((uow) => this.integrationOf(uow, playerId));
+  }
+
+  /** Salva Riot ID, região, chave e a trava de rank. Chave vazia mantém a que já estava salva. */
+  async saveIntegration(playerId: string, input: { riotId: string; region: IntegrationSettings["region"]; apiKey: string; rankGate: boolean }): Promise<void> {
+    const riotId = input.riotId.trim();
+    if (riotId && !parseRiotId(riotId)) throw new DomainError("invalid_riot_id", "Use o formato Nick#TAG");
+    if (!(HENRIK_REGIONS as readonly string[]).includes(input.region)) throw new DomainError("invalid_region", "Região inválida");
+    const key = input.apiKey.trim();
+    if (key.length > 200 || /\s/.test(key)) throw new DomainError("invalid_key", "Chave da API inválida");
+    await this.deps.store.transaction(async (uow) => {
+      await this.mustPlayer(uow, playerId);
+      const cur = await this.integrationOf(uow, playerId);
+      await uow.integration.save(playerId, { ...cur, riotId, region: input.region, apiKey: key || cur.apiKey, rankGate: input.rankGate });
+      if (cur.rankGate !== input.rankGate) {
+        await uow.notifications.insert(this.notification(playerId, "info", input.rankGate ? "Trava de rank ligada" : "Trava de rank desligada",
+          input.rankGate ? "O rank só sobe por evolução se as partidas recentes não piorarem." : "O rank sobe só pelos atributos."));
+      }
+      // Desligar a trava pode liberar um rank que estava segurado.
+      const state = await uow.progression.getState(playerId);
+      await this.syncRank(uow, (await uow.players.get(playerId))!, state.stats, "Trava de rank revista", true);
+    });
+  }
+
+  /**
+   * Importa a resposta da HenrikDev (já baixada pela plataforma). Partida que
+   * já existe não entra de novo. Tudo numa transação.
+   */
+  async importHenrikMatches(playerId: string, json: unknown): Promise<ImportResult> {
+    return this.deps.store.transaction(async (uow) => {
+      const player = await this.mustPlayer(uow, playerId);
+      const integ = await this.integrationOf(uow, playerId);
+      const id = parseRiotId(integ.riotId);
+      if (!id) throw new DomainError("riot_id_required", "Salve o seu Riot ID (Nick#TAG) antes de importar");
+      const parsed = parseHenrikMatches(json, id.name, id.tag);
+      const imported: Match[] = [];
+      const events: ProgressionEvent[] = [];
+      const skipped = [...parsed.skipped];
+      let duplicates = 0;
+      let xpToday = (await uow.progression.dailyTotals(playerId, this.gameDay(player))).xp;
+      // Da mais antiga para a mais recente, para o histórico ficar em ordem.
+      for (const m of [...parsed.matches].sort((x, y) => x.input.playedAt.localeCompare(y.input.playedAt))) {
+        if (await uow.matches.existsExternal(playerId, m.externalId)) {
+          duplicates++;
+          continue;
+        }
+        try {
+          validateMatch(m.input);
+        } catch (e) {
+          skipped.push({ externalId: m.externalId, reason: e instanceof Error ? e.message : String(e) });
+          continue;
+        }
+        const r = await this.recordMatch(uow, player, m.input, xpToday, { externalId: m.externalId, source: "henrik" });
+        xpToday += r.xp;
+        imported.push(r.match);
+        events.push(...r.events);
+      }
+      const g = await this.grant(uow, player, events, { recheckRank: true });
+      await uow.integration.save(playerId, { ...integ, lastImportAt: this.now().toISOString() });
+      await uow.notifications.insert(this.notification(playerId, "reward", "Partidas importadas",
+        `${imported.length} nova(s), ${duplicates} já registrada(s), ${skipped.length} ignorada(s). +${g.xp} XP.`));
+      return { imported, duplicates, skipped, grant: g };
     });
   }
 
@@ -980,6 +1108,8 @@ export class HunterSystem {
       const matches = await uow.matches.list(playerId, 50);
       const events = await uow.progression.listEvents(playerId);
       const unlocked = new Map((await uow.achievements.list(playerId)).map((a) => [a.code, a.at]));
+      const integ = await this.integrationOf(uow, playerId);
+      const status = rankStatus(progression.stats, player.radiant);
       return {
         player,
         level,
@@ -990,12 +1120,15 @@ export class HunterSystem {
         completedToday: await uow.quests.listCompletedOnDay(playerId, gameDay),
         gameDay,
         notifications: await uow.notifications.listRecent(playerId, 6),
-        rank: rankStatus(progression.stats, player.radiant),
+        rank: status,
         trainingProgress: trainingProgress(progression.stats, progression.training, this.deps.training ?? DEFAULT_TRAINING),
         weekly: await uow.quests.listByCategoryPrefix(playerId, `weekly:${week}:`),
         special: specials.find((q) => q.status === "available" || q.status === "in_progress") ?? null,
         matchSummary: summarizeMatches(matches.slice(0, 20)),
         recentMatches: matches.slice(0, 10),
+        progress: compareRecent(matches),
+        rankHold: await this.rankHoldFor(uow, player, status.final),
+        integration: { riotId: integ.riotId, region: integ.region, hasKey: integ.apiKey.length > 0, rankGate: integ.rankGate, lastImportAt: integ.lastImportAt },
         history: events
           .filter((e) => e.type === "attr_granted" || e.type === "train_granted")
           .slice(-HISTORY_LIMIT)

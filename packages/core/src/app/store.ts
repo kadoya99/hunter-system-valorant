@@ -3,6 +3,7 @@ import type { ProgressionEvent } from "../progression/events.ts";
 import type { ProgressionState } from "../progression/projection.ts";
 import type { Rank } from "../progression/ranks.ts";
 import type { Match } from "../matches/match.ts";
+import type { HenrikRegion } from "../matches/henrik.ts";
 import type { Quest, QuestStatus } from "../quests/quest.ts";
 import type { DailyKind, DailyQuest, Levels, Penalty, WeekEvaluation } from "../daily/daily.ts";
 import type { Reward, RewardCategory, RewardTransaction } from "../economy/shop.ts";
@@ -109,8 +110,25 @@ export interface DailyTotals {
   attrGains: Partial<Record<Attribute, number>>;
 }
 
+export interface IntegrationSettings {
+  /** Riot ID "Nick#TAG". */
+  riotId: string;
+  region: HenrikRegion;
+  /** Chave da HenrikDev API. Fica só no banco deste PC. */
+  apiKey: string;
+  /** Rank só sobe por evolução se as partidas recentes não pioraram. */
+  rankGate: boolean;
+  lastImportAt: string | null;
+}
+
+export interface IntegrationRepository {
+  get(playerId: string): Promise<IntegrationSettings | null>;
+  save(playerId: string, s: IntegrationSettings): Promise<void>;
+}
+
 export interface MatchRepository {
   insert(m: Match): Promise<void>;
+  existsExternal(playerId: string, externalId: string): Promise<boolean>;
   list(playerId: string, limit: number): Promise<Match[]>;
   count(playerId: string): Promise<number>;
 }
@@ -182,6 +200,7 @@ export interface UnitOfWork {
   notifications: NotificationRepository;
   rankChanges: RankChangeRepository;
   matches: MatchRepository;
+  integration: IntegrationRepository;
   achievements: AchievementRepository;
   dailies: DailyRepository;
   levels: LevelRepository;

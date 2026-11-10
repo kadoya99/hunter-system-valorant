@@ -86,3 +86,19 @@ O resumo mostra vitórias, K/D, ACS, HS%, ADR e a variação do ACS (consistênc
 ## Banco
 
 Migrações 0001–0003 vêm do Hunter System original sem alteração. A `0004_valorant` reconstrói as tabelas que tinham a lista antiga de atributos e cria `rank_changes`, `matches` e `achievements`. O app usa o identificador `com.hunter.valorant`, então nunca abre o banco do app original.
+
+## Importação automática (HenrikDev API)
+
+Aba **Partidas → Importar do Valorant** (`core/src/matches/henrik.ts`).
+
+- Usa a HenrikDev API, que é não oficial (a Riot e o Tracker.gg não liberam API pública para apps assim). A chave é grátis: Discord da HenrikDev, canal `#get-a-key`, opção básica de VALORANT.
+- Riot ID (`Nick#TAG`), região e chave ficam salvos só no banco do PC. A chave nunca volta para a tela nem vai para o GitHub. No app instalado o pedido sai pelo Rust e só para `https://api.henrikdev.xyz/valorant/`.
+- Puxa as últimas 10 partidas. Entram Competitivo, Premier, Sem classificação, Swiftplay e Deathmatch; os outros modos são ignorados. A mesma partida nunca entra duas vezes (índice único no banco).
+- Vem da API: mapa, agente, resultado, K/D/A, rounds, ACS (score ÷ rounds), ADR (dano ÷ rounds), HS% (cabeça ÷ tiros acertados), first bloods (primeira kill de cada round). Clutch não vem e fica em branco.
+- Cada partida importada passa pela mesma avaliação das partidas lançadas à mão.
+
+## Evolução nas partidas e trava de rank (`core/src/matches/progress.ts`)
+
+- Compara as últimas N partidas com as N anteriores (N = até 10; precisa de pelo menos 6 partidas sem contar deathmatch).
+- Métricas: K/D (variação mínima 0,05), HS% (1 ponto), ACS (10), ADR (8). Mais métricas piorando que melhorando = **piorou**; o contrário = **melhorou**; empate = **estável**.
+- **Trava de rank** (ligada por padrão): quando os atributos já dão um rank maior, ele só sobe se houver pelo menos 10 partidas registradas e a comparação não for "piorou". Enquanto isso o rank fica segurado e o motivo aparece na tela. Despertar e Radiant não passam pela trava. Dá para desligar na aba Partidas.
