@@ -93,7 +93,7 @@ Aba **Partidas → Importar do Valorant** (`core/src/matches/henrik.ts`).
 
 - Usa a HenrikDev API, que é não oficial (a Riot e o Tracker.gg não liberam API pública para apps assim). A chave é grátis: Discord da HenrikDev, canal `#get-a-key`, opção básica de VALORANT.
 - Riot ID (`Nick#TAG`), região e chave ficam salvos só no banco do PC. A chave nunca volta para a tela nem vai para o GitHub. No app instalado o pedido sai pelo Rust e só para `https://api.henrikdev.xyz/valorant/`.
-- Puxa as últimas 10 partidas. Entram Competitivo, Premier, Sem classificação, Swiftplay e Deathmatch; os outros modos são ignorados. A mesma partida nunca entra duas vezes (índice único no banco).
+- Puxa só as últimas 10 partidas do **Competitivo** (o pedido já vai com `mode=competitive` e o app descarta qualquer outro modo que venha). A mesma partida nunca entra duas vezes (índice único no banco).
 - Vem da API: mapa, agente, resultado, K/D/A, rounds, ACS (score ÷ rounds), ADR (dano ÷ rounds), HS% (cabeça ÷ tiros acertados), first bloods (primeira kill de cada round). Clutch não vem e fica em branco.
 - Cada partida importada passa pela mesma avaliação das partidas lançadas à mão.
 

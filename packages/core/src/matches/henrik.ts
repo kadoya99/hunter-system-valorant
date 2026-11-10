@@ -11,7 +11,7 @@ export type HenrikRegion = (typeof HENRIK_REGIONS)[number];
 
 export function henrikMatchesUrl(region: HenrikRegion, name: string, tag: string, size = 10): string {
   const enc = (s: string) => encodeURIComponent(s.trim());
-  return `${HENRIK_BASE}/valorant/v4/matches/${region}/pc/${enc(name)}/${enc(tag)}?size=${size}`;
+  return `${HENRIK_BASE}/valorant/v4/matches/${region}/pc/${enc(name)}/${enc(tag)}?mode=competitive&size=${size}`;
 }
 
 /** Riot ID "Nick#TAG" → { name, tag }. */
@@ -41,14 +41,9 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const int = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : null);
 
+/** Só o competitivo é importado. O resto (premier, sem classificação, deathmatch...) fica de fora. */
 export function henrikMode(queueId: string | null): MatchMode | null {
-  const q = (queueId ?? "").toLowerCase();
-  if (q === "competitive") return "competitive";
-  if (q === "premier") return "premier";
-  if (q === "unrated") return "unrated";
-  if (q === "swiftplay") return "swiftplay";
-  if (q === "deathmatch") return "deathmatch";
-  return null; // spike rush, team deathmatch, custom...: não entram
+  return (queueId ?? "").toLowerCase() === "competitive" ? "competitive" : null;
 }
 
 /** Monta as partidas do jogador (nome#tag) a partir da resposta da API. */
@@ -70,7 +65,7 @@ export function parseHenrikMatches(json: unknown, name: string, tag: string): He
     }
     const mode = henrikMode(str(obj(meta.queue).id));
     if (!mode) {
-      out.skipped.push({ externalId: id, reason: `modo não avaliado (${str(obj(meta.queue).id) ?? "?"})` });
+      out.skipped.push({ externalId: id, reason: `não é competitivo (${str(obj(meta.queue).id) ?? "?"})` });
       continue;
     }
     const players = arr(m.players).map(obj);

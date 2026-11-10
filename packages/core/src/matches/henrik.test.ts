@@ -40,7 +40,7 @@ export function henrikMatch(o: {
 
 describe("HenrikDev: leitura das partidas", () => {
   it("monta URL e Riot ID", () => {
-    expect(henrikMatchesUrl("br", "Irmão Top", "BR1")).toBe("https://api.henrikdev.xyz/valorant/v4/matches/br/pc/Irm%C3%A3o%20Top/BR1?size=10");
+    expect(henrikMatchesUrl("br", "Irmão Top", "BR1")).toBe("https://api.henrikdev.xyz/valorant/v4/matches/br/pc/Irm%C3%A3o%20Top/BR1?mode=competitive&size=10");
     expect(parseRiotId("Irmao#BR1")).toEqual({ name: "Irmao", tag: "BR1" });
     expect(parseRiotId("semtag")).toBeNull();
     expect(parseRiotId("#BR1")).toBeNull();
@@ -63,10 +63,13 @@ describe("HenrikDev: leitura das partidas", () => {
       henrikMatch({ id: "a", queue: "spikerush" }),
       henrikMatch({ id: "b", completed: false }),
       henrikMatch({ id: "c" }),
+      henrikMatch({ id: "d", queue: "unrated" }),
+      henrikMatch({ id: "e", queue: "deathmatch" }),
     ] }, "Fulano", "000");
     expect(r.matches).toEqual([]);
     expect(r.skipped.map((s) => s.reason)).toEqual([
-      "modo não avaliado (spikerush)", "partida não terminou", "jogador não encontrado na partida",
+      "não é competitivo (spikerush)", "partida não terminou", "jogador não encontrado na partida",
+      "não é competitivo (unrated)", "não é competitivo (deathmatch)",
     ]);
   });
 
