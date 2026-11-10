@@ -85,7 +85,7 @@ O resumo mostra vitórias, K/D, ACS, HS%, ADR e a variação do ACS (consistênc
 
 ## Banco
 
-Migrações 0001–0003 vêm do Hunter System original sem alteração. A `0004_valorant` reconstrói as tabelas que tinham a lista antiga de atributos e cria `rank_changes`, `matches` e `achievements`. O app usa o identificador `com.hunter.valorant`, então nunca abre o banco do app original.
+Migrações 0001–0003 vêm do Hunter System original sem alteração. A `0006_only_competitive` apaga as partidas não competitivas que a 0.2.0 importou. A `0004_valorant` reconstrói as tabelas que tinham a lista antiga de atributos e cria `rank_changes`, `matches` e `achievements`. O app usa o identificador `com.hunter.valorant`, então nunca abre o banco do app original.
 
 ## Importação automática (HenrikDev API)
 

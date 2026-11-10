@@ -101,3 +101,23 @@ describe("trava de rank pelas partidas", () => {
     ctx.db.close();
   });
 });
+
+describe("migração 0006", () => {
+  it("apaga só partidas importadas fora do competitivo", async () => {
+    const db = new NodeSqliteDriver(":memory:");
+    const all = (await import("./migrate.ts")).MIGRATIONS;
+    await migrate(db, all.filter((m) => m.version <= 5));
+    await db.run("INSERT INTO player (id, name, created_at) VALUES ('p', 'x', '')").catch(() => undefined);
+    const ins = (id: string, mode: string, source: string) =>
+      db.run(`INSERT INTO matches (id, player_id, played_at, mode, map, agent, result, kills, deaths, assists, created_at, external_id, source)
+              VALUES (?, 'p', '', ?, 'Bind', 'Raze', 'win', 1, 1, 1, '', ?, ?)`, [id, mode, source === "henrik" ? id : null, source]);
+    await db.exec("PRAGMA foreign_keys = OFF");
+    await ins("a", "deathmatch", "henrik");
+    await ins("b", "competitive", "henrik");
+    await ins("c", "deathmatch", "manual");
+    await migrate(db);
+    const ids = (await db.all<{ id: string }>("SELECT id FROM matches ORDER BY id")).map((r) => r.id);
+    expect(ids).toEqual(["b", "c"]);
+    db.close();
+  });
+});
