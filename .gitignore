@@ -1,0 +1,9 @@
+node_modules/
+*.db
+*.db-wal
+*.db-shm
+dist/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+.claude/

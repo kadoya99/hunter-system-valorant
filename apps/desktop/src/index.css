@@ -1,0 +1,250 @@
+@import "tailwindcss";
+
+/*
+ * Paleta de Valorant: azul-petróleo escuro, vermelho #FF4655, branco-osso e
+ * verde-água para aliados. Do Solo Leveling ficam só as caixas do System,
+ * os avisos e o brilho. Fontes do próprio Windows (offline): Bahnschrift
+ * tem o mesmo desenho condensado das telas do jogo.
+ */
+@theme {
+  --color-bg: #0f1923;
+  --color-bg2: #1f2731;
+  --color-holo: #ff4655;
+  --color-holo2: #ff7a85;
+  --color-ink: #ece8e1;
+  --color-muted: #8b978f;
+  --color-danger: #ff8a3d;
+  --color-gold: #f0c35b;
+  --color-ok: #17e5b7;
+  --font-display: "Bahnschrift", "DIN Alternate", "Rajdhani", "Segoe UI", sans-serif;
+  --font-sans: "Segoe UI", "Inter", system-ui, sans-serif;
+}
+
+:root {
+  --line: rgba(236, 232, 225, 0.12);
+  --line-red: rgba(255, 70, 85, 0.45);
+  --glow: 0 0 0 1px var(--line-red), 0 0 18px rgba(255, 70, 85, 0.18);
+  --cut: 14px;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  background-image:
+    radial-gradient(ellipse at 85% -20%, rgba(255, 70, 85, 0.14), transparent 55%),
+    radial-gradient(ellipse at -10% 110%, rgba(23, 229, 183, 0.05), transparent 50%),
+    repeating-linear-gradient(135deg, rgba(236, 232, 225, 0.018) 0 2px, transparent 2px 14px);
+  background-attachment: fixed;
+}
+
+@layer components {
+  /* Caixa do System: canto cortado, filete vermelho à esquerda, marcas nos cantos. */
+  .holo {
+    position: relative;
+    border: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(31, 39, 49, 0.92), rgba(17, 27, 36, 0.92));
+    padding: 18px 18px 18px 20px;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
+  }
+  .holo::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: var(--color-holo);
+    opacity: 0.85;
+  }
+  .holo::after {
+    content: "";
+    position: absolute;
+    right: 6px;
+    top: 6px;
+    width: 10px;
+    height: 10px;
+    border-top: 1px solid var(--color-holo);
+    border-right: 1px solid var(--color-holo);
+    pointer-events: none;
+  }
+  .holo-focus {
+    border-color: var(--line-red);
+    box-shadow: inset 0 0 40px rgba(255, 70, 85, 0.08);
+  }
+  .tag {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--color-holo2);
+  }
+  .display {
+    font-family: var(--font-display);
+    letter-spacing: 0.04em;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--line-red);
+    background: rgba(255, 70, 85, 0.1);
+    color: var(--color-ink);
+    padding: 9px 16px;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    cursor: pointer;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+    transition: background 0.15s, color 0.15s;
+  }
+  .btn:hover:not(:disabled) {
+    background: rgba(255, 70, 85, 0.24);
+  }
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .btn-primary {
+    background: var(--color-holo);
+    border-color: var(--color-holo);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: #ff5a68;
+  }
+  .btn-ghost {
+    border-color: var(--line);
+    background: transparent;
+    color: var(--color-muted);
+  }
+  .field {
+    width: 100%;
+    background: #111b24;
+    border: 1px solid var(--line);
+    color: var(--color-ink);
+    padding: 9px 10px;
+    font: inherit;
+    outline: none;
+  }
+  .field:focus {
+    border-color: var(--color-holo);
+    box-shadow: 0 0 0 1px var(--color-holo);
+  }
+  .bar {
+    height: 6px;
+    background: #111b24;
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .bar > i {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, #b8303d, var(--color-holo));
+    box-shadow: 0 0 8px rgba(255, 70, 85, 0.6);
+    transition: width 0.6s ease;
+  }
+  /* Selo do rank: losango, como os ícones de patente do jogo. */
+  .rank-badge {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 64px;
+    flex: none;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 30px;
+    color: #fff;
+    background: linear-gradient(160deg, var(--color-holo), #8f1f2b);
+    clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  }
+  .chip {
+    font-family: var(--font-display);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    border: 1px solid currentColor;
+    padding: 1px 6px;
+  }
+  /* Penalidade: listras de alerta. */
+  .hazard {
+    background:
+      repeating-linear-gradient(135deg, rgba(255, 138, 61, 0.12) 0 10px, transparent 10px 20px),
+      linear-gradient(180deg, rgba(31, 39, 49, 0.95), rgba(17, 27, 36, 0.95));
+    border-color: rgba(255, 138, 61, 0.6);
+  }
+  .hazard::before {
+    background: var(--color-danger);
+  }
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.enter {
+  animation: enter 0.35s ease both;
+}
+
+@keyframes flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  15% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Faixa que varre o aviso de evolução. */
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+.sweep {
+  position: relative;
+  overflow: hidden;
+}
+.sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.12), transparent);
+  animation: sweep 1.2s ease 0.2s both;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
