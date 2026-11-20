@@ -26,7 +26,7 @@ import {
   type QuestStep,
 } from "../quests/quest.ts";
 import { addDays, daysBetween, gameDayKey, parseHHMM, weekStartOf, zonedTimeToUtc } from "../time.ts";
-import { KOVAAKS_MINUTES, KOVAAKS_UNLOCK_MINUTES } from "../daily/catalog.ts";
+import { KOVAAKS_DONE_BEFORE_APP, KOVAAKS_MINUTES, KOVAAKS_UNLOCK_MINUTES } from "../daily/catalog.ts";
 import {
   adjustLevels,
   buildDaily,
@@ -821,6 +821,19 @@ export class HunterSystem {
         await uow.notifications.insert(
           this.notification(playerId, "info", "Kovaaks de hoje", `${kovaaks.items[0]!.label}, ${kovaaks.items[0]!.target} min. Libera às 19:00.`),
         );
+      }
+
+      // 7. Dias do Kovaaks feitos antes do app: entram uma vez, só para a sequência (sem recompensa).
+      for (const day of KOVAAKS_DONE_BEFORE_APP) {
+        if (day >= today || (await uow.dailies.getByDay(playerId, day, "kovaaks"))) continue;
+        const q = this.kovaaksQuest(player, day, levels, false);
+        await uow.dailies.insert({
+          ...q,
+          title: `${q.title} (feito antes do app)`,
+          status: "completed",
+          completedAt: now.toISOString(),
+          items: q.items.map((i) => ({ ...i, progress: i.target })),
+        });
       }
 
       return { configured: true, daily, kovaaks, levels: await uow.levels.getAll(playerId) };

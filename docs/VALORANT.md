@@ -65,7 +65,7 @@ O treino muda todo dia num ciclo de 4, ancorado em 21/11/2026 = dia 1 (`kovaaksF
 | 3 | Flick and Spray | 15 min | Crosshair | 3 |
 | 4 | Spray | 15 min | Tracking | 3 |
 
-20/11/2026 foi o dia 4 (Spray). Concluir: 40 XP e 10 AP. O primeiro Kovaaks de cada instalação não desconta nada (chegou no meio do dia). Se a hora de dormir cair antes de dar 15 min depois das 19:00, também não desconta.
+20/11/2026 foi o dia 4 (Spray). Os dias 1 a 3 desse ciclo (17, 18 e 19/11) ele já tinha feito antes do app: entram como concluídos só para a sequência (`KOVAAKS_DONE_BEFORE_APP`), sem XP, AP ou TP. Concluir: 40 XP e 10 AP. O primeiro Kovaaks de cada instalação não desconta nada (chegou no meio do dia). Se a hora de dormir cair antes de dar 15 min depois das 19:00, também não desconta.
 
 ## Não concluiu (`planFailureEvents` em `daily.ts`)
 

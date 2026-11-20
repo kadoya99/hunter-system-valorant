@@ -236,3 +236,27 @@ describe("Daily Quest de Valorant", () => {
     expect(d.achievements.find((a) => a.code === "daily_7")?.unlockedAt).not.toBeNull();
   });
 });
+
+describe("Kovaaks já em andamento antes do app (dias 1 a 3 feitos)", () => {
+  it("instalando em 20/11 a sequência começa em 3 e vai a 4 com o Spray de hoje", async () => {
+    const ctx = await setup(new FakeClock("2026-11-20T11:00:00Z")); // sexta 20/11, 08:00
+    const id = ctx.player.id;
+    await ctx.sys.setupTraining(id, { baseline: {}, sleepTime: "23:00" });
+    const t = await ctx.sys.syncTraining(id);
+    await ctx.sys.syncTraining(id); // idempotente
+    expect(t.kovaaks!.items[0]!.code).toBe("kovaaks_spray");
+    let s = (await ctx.sys.getDashboard(id)).streaks.kovaaks;
+    expect(s).toMatchObject({ streak: 3, broken: false, totalDone: 3 });
+    expect((await ctx.sys.getDashboard(id)).progression.totalXp).toBe(0); // dias antigos não dão XP
+
+    ctx.clock.advanceMinutes(11 * 60); // 19:00
+    await ctx.sys.logDaily(t.kovaaks!.id, t.kovaaks!.items[0]!.id, 15);
+    s = (await ctx.sys.getDashboard(id)).streaks.kovaaks;
+    expect(s).toMatchObject({ streak: 4, best: 4 });
+
+    ctx.clock.advanceMinutes(13 * 60); // sábado 21/11, 08:00
+    expect((await ctx.sys.syncTraining(id)).kovaaks!.items[0]!.code).toBe("kovaaks_tracking");
+    expect((await ctx.sys.getDashboard(id)).streaks.kovaaks.streak).toBe(4);
+    ctx.db.close();
+  });
+});

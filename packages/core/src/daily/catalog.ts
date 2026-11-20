@@ -90,6 +90,13 @@ export const KOVAAKS_UNLOCK_MINUTES = 19 * 60;
 export const KOVAAKS_ROTATION = ["kovaaks_tracking", "kovaaks_flick_tracking", "kovaaks_flick_spray", "kovaaks_spray"] as const;
 export const KOVAAKS_DAY_ONE = "2026-11-21";
 
+/**
+ * Dias do Kovaaks que ele já tinha feito antes de a tarefa entrar no app
+ * (dias 1 a 3 do ciclo que terminou em 20/11). Entram como concluídos só
+ * para a sequência, sem XP, AP ou TP.
+ */
+export const KOVAAKS_DONE_BEFORE_APP = ["2026-11-17", "2026-11-18", "2026-11-19"] as const;
+
 /** Dia do ciclo (1 a 4) e o treino do Kovaaks para o dia do jogo. */
 export function kovaaksFor(gameDay: string): { cycleDay: number; code: (typeof KOVAAKS_ROTATION)[number] } {
   const utc = (k: string) => {
