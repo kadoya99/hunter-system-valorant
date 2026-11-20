@@ -110,86 +110,114 @@ describe("Daily Quest de Valorant", () => {
     expect(r.grant).toBeNull();
   });
 
-  it("falhar uma Daily penalizável abre a Penalty Zone com Penalty Quest e perda de AP", async () => {
+  const stateOf = async () => (await ctx.sys.getDashboard(player.id)).progression;
+  const penaltyRows = async () => (await ctx.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM penalties"))?.c;
+  const penaltyQuests = async () => (await ctx.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM daily_quests WHERE kind = 'penalty'"))?.c;
+
+  it("falhar o aquecimento desconta o AP que ele daria e 1 TP por atributo do que faltou, sem Penalty Zone", async () => {
     await calibrate();
     await finish(ctx.sys, (await ctx.sys.syncTraining(player.id)).daily!); // segunda: 28 AP + 5 da conquista
     ctx.clock.advanceDays(1);
     const tue = (await ctx.sys.syncTraining(player.id)).daily!;
-    await ctx.sys.logDaily(tue.id, tue.items[0]!.id, 10); // drones feito, resto não
+    await ctx.sys.logDaily(tue.id, tue.items[0]!.id, 10); // drones (Tracking) feito, resto não
+    const before = await stateOf();
+    expect(before.apBalance).toBe(33);
     ctx.clock.advanceDays(1);
-    const t = await ctx.sys.syncTraining(player.id);
+    await ctx.sys.syncTraining(player.id);
 
-    expect(t.penalty?.level).toBe(1);
-    expect(t.penalty?.apLost).toBe(1); // 5% de 33
-    const pq = t.penaltyQuest!;
-    expect(pq.sequential).toBe(false);
-    expect(pq.items.find((i) => i.code === "drones")).toBeUndefined();
-    expect(pq.items.find((i) => i.code === "hard_sheriff")!.target).toBe(30);
-    expect(pq.items.at(-1)).toMatchObject({ code: "dm_headshot", target: 1 });
+    const after = await stateOf();
+    // Terça: aquecimento (28 AP) e Kovaaks (10 AP) falharam. Só havia 33: o saldo para em 0.
+    expect(after.apBalance).toBe(0);
+    // Aquecimento: Flick, Crosshair e Reação −1 (Tracking foi feito). Kovaaks de terça (Flick Tracking): Flick −1.
+    expect(after.training).toMatchObject({ TRACK: 4, FLICK: 1, XHAIR: 1, REACT: 2, MIND: 2 });
+    expect(after.stats).toEqual(before.stats); // atributo nunca desce
+    expect(await penaltyRows()).toBe(0);
+    expect(await penaltyQuests()).toBe(0);
     const dash = await ctx.sys.getDashboard(player.id);
-    expect(dash.progression.apBalance).toBe(32);
+    expect(dash.notifications.map((x) => x.title)).toEqual(expect.arrayContaining(["Aquecimento não concluído", "Kovaaks não concluído"]));
+    expect(dash.history.some((h) => h.type === "train_spent" && h.attribute === "XHAIR")).toBe(true);
+    expect((await ctx.sys.verifyLedger(player.id)).ok).toBe(true);
 
-    const r = await finish(ctx.sys, pq);
-    expect(r.penaltyResolved).toBe(true);
-    expect((await ctx.sys.syncTraining(player.id)).penalty).toBeNull();
+    // Rodar de novo no mesmo dia não desconta outra vez.
+    await ctx.sys.syncTraining(player.id);
+    expect((await stateOf()).training).toEqual(after.training);
   });
 
-  it("nunca existe mais de uma penalidade ativa", async () => {
+  it("Kovaaks: só libera às 19:00, rodízio do dia e recompensa própria", async () => {
     await calibrate();
-    await ctx.sys.syncTraining(player.id);
-    ctx.clock.advanceDays(1);
-    await ctx.sys.syncTraining(player.id);
-    ctx.clock.advanceDays(2);
-    const t = await ctx.sys.syncTraining(player.id);
-    expect(t.penalty).not.toBeNull();
-    const n = await ctx.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM penalties WHERE status = 'active'");
-    expect(n?.c).toBe(1);
+    const t = await ctx.sys.syncTraining(player.id); // segunda 09/11, 08:00
+    const k = t.kovaaks!;
+    expect(k.items[0]!.code).toBe("kovaaks_tracking"); // 09/11 cai no dia 1 do ciclo
+    expect(k.unlockAt).toBe("2026-11-09T22:00:00.000Z");
+    expect(k.penalizable).toBe(false); // primeiro Kovaaks da instalação
+    await expect(ctx.sys.logDaily(k.id, k.items[0]!.id, 5)).rejects.toMatchObject({ code: "not_unlocked_yet" });
+    ctx.clock.advanceMinutes(11 * 60); // 19:00
+    const r = await ctx.sys.logDaily(k.id, k.items[0]!.id, 15);
+    expect(r.completedNow).toBe(true);
+    expect(r.grant!.xp).toBe(40);
+    expect(r.grant!.ap).toBe(10);
+    expect((await stateOf()).training.TRACK).toBe(3);
+    // Não conta como aquecimento nas conquistas.
+    expect((await ctx.sys.getDashboard(player.id)).achievements.find((a) => a.code === "first_daily")?.unlockedAt).toBeNull();
   });
 
-  it("dia em que o app nem abriu conta como falha", async () => {
+  it("dia em que o app nem abriu conta como falha e desconta", async () => {
     await calibrate();
-    await ctx.sys.syncTraining(player.id);
+    await finish(ctx.sys, (await ctx.sys.syncTraining(player.id)).daily!);
     ctx.clock.advanceDays(2);
-    const t = await ctx.sys.syncTraining(player.id);
-    expect(t.penalty).not.toBeNull();
+    await ctx.sys.syncTraining(player.id);
     const tue = await ctx.store.read((u) => u.dailies.getByDay(player.id, "2026-11-10", "daily"));
+    const tueK = await ctx.store.read((u) => u.dailies.getByDay(player.id, "2026-11-10", "kovaaks"));
     expect(tue?.status).toBe("failed");
+    expect(tueK?.status).toBe("failed");
+    expect((await stateOf()).apBalance).toBe(0);
   });
 
-  it("Return Protocol: 3+ dias sumido não gera penalidade", async () => {
+  it("Return Protocol: 3+ dias sumido não desconta nada", async () => {
     await calibrate();
-    await ctx.sys.syncTraining(player.id);
+    await finish(ctx.sys, (await ctx.sys.syncTraining(player.id)).daily!);
+    const before = await stateOf();
     ctx.clock.advanceDays(5);
-    const t = await ctx.sys.syncTraining(player.id);
-    expect(t.penalty).toBeNull();
+    await ctx.sys.syncTraining(player.id);
+    const after = await stateOf();
+    expect(after.apBalance).toBe(before.apBalance);
+    expect(after.training).toEqual(before.training);
     const dash = await ctx.sys.getDashboard(player.id);
     expect(dash.notifications.some((x) => x.title === "Return Protocol")).toBe(true);
   });
 
-  it("'Estou doente' encerra sem penalidade e sem recompensa", async () => {
+  it("'Não consigo jogar hoje' encerra aquecimento e Kovaaks sem desconto", async () => {
     await calibrate();
+    await finish(ctx.sys, (await ctx.sys.syncTraining(player.id)).daily!);
+    ctx.clock.advanceDays(1);
+    const t = await ctx.sys.syncTraining(player.id);
+    await expect(ctx.sys.excuseDaily(t.daily!.id, "  ")).rejects.toThrow(/motivo/);
+    await ctx.sys.excuseDaily(t.daily!.id, "Sem internet");
+    expect((await ctx.store.read((u) => u.dailies.get(t.kovaaks!.id)))?.status).toBe("excused");
+    const before = await stateOf();
+    ctx.clock.advanceDays(1);
     await ctx.sys.syncTraining(player.id);
-    ctx.clock.advanceDays(1);
-    const tue = (await ctx.sys.syncTraining(player.id)).daily!;
-    await expect(ctx.sys.excuseDaily(tue.id, "  ")).rejects.toThrow(/motivo/);
-    await ctx.sys.excuseDaily(tue.id, "Sem internet");
-    ctx.clock.advanceDays(1);
-    expect((await ctx.sys.syncTraining(player.id)).penalty).toBeNull();
+    expect((await stateOf()).apBalance).toBe(before.apBalance);
   });
 
-  it("Penalty Quest falhada gera nova penalidade de nível maior", async () => {
+  it("sequência do aquecimento e do Kovaaks no painel", async () => {
     await calibrate();
+    for (let i = 0; i < 3; i++) {
+      const t = await ctx.sys.syncTraining(player.id);
+      await finish(ctx.sys, t.daily!);
+      if (i < 2) {
+        ctx.clock.advanceMinutes(11 * 60); // 19:00
+        await ctx.sys.logDaily(t.kovaaks!.id, t.kovaaks!.items[0]!.id, 15);
+        ctx.clock.advanceMinutes(13 * 60); // dia seguinte, 08:00
+      } else {
+        ctx.clock.advanceDays(1); // Kovaaks de quarta fica sem fazer
+      }
+    }
     await ctx.sys.syncTraining(player.id);
-    ctx.clock.advanceDays(1);
-    await ctx.sys.syncTraining(player.id);
-    ctx.clock.advanceDays(1);
-    const first = (await ctx.sys.syncTraining(player.id)).penalty!;
-    expect(first.level).toBe(1);
-    ctx.clock.advanceDays(1);
-    const second = (await ctx.sys.syncTraining(player.id)).penalty!;
-    expect(second.id).not.toBe(first.id);
-    expect(second.level).toBe(2);
-    expect((await ctx.store.read((u) => u.penalties.get(first.id)))?.status).toBe("expired");
+    const s = (await ctx.sys.getDashboard(player.id)).streaks;
+    expect(s.warmup).toMatchObject({ streak: 3, best: 3, broken: false });
+    expect(s.kovaaks).toMatchObject({ streak: 0, best: 2, broken: true });
+    expect(s.kovaaks.days.slice(-2).map((x) => x.mark)).toEqual(["failed", "today"]);
   });
 
   it("uma semana de Daily faz o treino virar ponto de atributo, aos poucos", async () => {

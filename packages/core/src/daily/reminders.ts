@@ -1,5 +1,5 @@
 import type { DailyQuest } from "./daily.ts";
-import { itemDone } from "./daily.ts";
+import { dailyAp, itemDone } from "./daily.ts";
 
 /**
  * Lembretes da Daily Quest. A UI chama isto a cada minuto (inclusive com a
@@ -25,9 +25,9 @@ export const REMINDER_SLOTS = [
 export function dueReminders(dailies: readonly DailyQuest[], now: Date, alreadySent: ReadonlySet<string>): Reminder[] {
   const out: Reminder[] = [];
   for (const d of dailies) {
-    if (d.status !== "active") continue;
+    if (d.status !== "active" || d.kind === "penalty") continue;
     // Dia de teste não cobra: sem penalidade, sem aviso.
-    if (d.kind === "daily" && !d.penalizable) continue;
+    if (!d.penalizable) continue;
     const deadline = Date.parse(d.deadlineAt);
     if (now.getTime() >= deadline) continue;
 
@@ -40,14 +40,12 @@ export function dueReminders(dailies: readonly DailyQuest[], now: Date, alreadyS
 
     const pending = d.items.filter((i) => !itemDone(i)).length;
     const hours = s.minutesBefore / 60;
-    const penalty = d.kind === "penalty";
+    const name = d.kind === "kovaaks" ? "KOVAAKS" : "AQUECIMENTO";
     out.push({
       key,
       summon: s.summon,
-      title: penalty ? "PENALTY QUEST ATIVA" : `DAILY QUEST · faltam ${hours}h`,
-      body: penalty
-        ? `${pending} ${pending === 1 ? "item pendente" : "itens pendentes"}. A penalidade continua até você concluir.`
-        : `${pending} de ${d.items.length} ${pending === 1 ? "item pendente" : "itens pendentes"}. Prazo às ${hhmm(d.deadlineAt)}. Falhar ativa a Penalty Zone.`,
+      title: `${name} · faltam ${hours}h`,
+      body: `${pending} de ${d.items.length} ${pending === 1 ? "item pendente" : "itens pendentes"}. Prazo às ${hhmm(d.deadlineAt)}. Se não concluir, perde ${dailyAp(d)} AP e 1 TP em cada atributo do que faltou.`,
     });
   }
   return out;

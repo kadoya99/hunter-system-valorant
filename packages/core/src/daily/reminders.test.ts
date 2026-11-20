@@ -54,8 +54,14 @@ describe("lembretes da Daily Quest", () => {
     expect(dueReminders([daily()], sp("00:30", "2026-11-07"), new Set())).toEqual([]);
   });
 
-  it("Penalty Quest também avisa", () => {
-    const r = dueReminders([daily({ kind: "penalty", penalizable: true })], sp("21:00"), new Set());
-    expect(r[0]!.title).toBe("PENALTY QUEST ATIVA");
+  it("avisa quanto perde se não concluir", () => {
+    const r = dueReminders([daily()], sp("20:00"), new Set());
+    expect(r[0]!.title).toBe("AQUECIMENTO · faltam 3h");
+    expect(r[0]!.body).toContain("perde 28 AP e 1 TP");
+  });
+
+  it("Kovaaks também avisa; Penalty Quest antiga não", () => {
+    expect(dueReminders([daily({ kind: "kovaaks" })], sp("21:00"), new Set())[0]!.title).toBe("KOVAAKS · faltam 3h");
+    expect(dueReminders([daily({ kind: "penalty" })], sp("21:00"), new Set())).toEqual([]);
   });
 });

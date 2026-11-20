@@ -25,6 +25,7 @@ function toDaily(r: Row): DailyQuest {
     penalizable: n(r.penalizable) === 1,
     sequential: n(r.sequential) === 1,
     deadlineAt: s(r.deadline_at),
+    unlockAt: sn(r.unlock_at),
     items: JSON.parse(s(r.items_json)),
     createdAt: s(r.created_at),
     updatedAt: s(r.updated_at),
@@ -61,10 +62,10 @@ export function buildTrainingRepositories(db: SqlDriver): {
       async insert(d) {
         await db.run(
           `INSERT INTO daily_quests (id, player_id, game_day, kind, title, status, penalizable, deadline_at, items_json,
-             created_at, updated_at, completed_at, excuse_reason, penalty_id, sequential)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             created_at, updated_at, completed_at, excuse_reason, penalty_id, sequential, unlock_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [d.id, d.playerId, d.gameDay, d.kind, d.title, d.status, d.penalizable ? 1 : 0, d.deadlineAt,
-            JSON.stringify(d.items), d.createdAt, d.updatedAt, d.completedAt, d.excuseReason, d.penaltyId, d.sequential ? 1 : 0],
+            JSON.stringify(d.items), d.createdAt, d.updatedAt, d.completedAt, d.excuseReason, d.penaltyId, d.sequential ? 1 : 0, d.unlockAt],
         );
       },
       async update(d) {
@@ -84,8 +85,8 @@ export function buildTrainingRepositories(db: SqlDriver): {
       async listActive(playerId) {
         return (await db.all<Row>("SELECT * FROM daily_quests WHERE player_id = ? AND status = 'active' ORDER BY game_day", [playerId])).map(toDaily);
       },
-      async latestDay(playerId) {
-        const r = await db.get<{ d: string | null }>("SELECT MAX(game_day) AS d FROM daily_quests WHERE player_id = ? AND kind = 'daily'", [playerId]);
+      async latestDay(playerId, kind) {
+        const r = await db.get<{ d: string | null }>("SELECT MAX(game_day) AS d FROM daily_quests WHERE player_id = ? AND kind = ?", [playerId, kind]);
         return r?.d ?? null;
       },
       async listBetween(playerId, fromDay, toDay) {
@@ -107,7 +108,7 @@ export function buildTrainingRepositories(db: SqlDriver): {
         return count;
       },
       async countCompleted(playerId) {
-        const r = await db.get<{ c: number }>("SELECT COUNT(*) AS c FROM daily_quests WHERE player_id = ? AND status = 'completed'", [playerId]);
+        const r = await db.get<{ c: number }>("SELECT COUNT(*) AS c FROM daily_quests WHERE player_id = ? AND kind = 'daily' AND status = 'completed'", [playerId]);
         return n(r?.c ?? 0);
       },
     },

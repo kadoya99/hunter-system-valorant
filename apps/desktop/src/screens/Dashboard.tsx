@@ -16,6 +16,7 @@ import { SystemQuests } from "../components/SystemQuests.tsx";
 import { Clock, SystemFeed } from "../components/SystemFeed.tsx";
 import { TrainingSetup } from "../components/TrainingSetup.tsx";
 import { deliverReminders } from "../platform/reminders.ts";
+import { StreakPanel } from "../components/StreakPanel.tsx";
 import { Shop } from "./Shop.tsx";
 
 interface Props {
@@ -47,7 +48,7 @@ export function Dashboard({ system, playerId }: Props) {
     await system.syncTraining(playerId);
     const next = await system.getDashboard(playerId);
     setD(next);
-    void deliverReminders([next.training.daily, next.training.penaltyQuest]).catch((e) => console.error("lembrete", e));
+    void deliverReminders([next.training.daily, next.training.kovaaks]).catch((e) => console.error("lembrete", e));
   }, [system, playerId]);
 
   useEffect(() => {
@@ -95,7 +96,7 @@ export function Dashboard({ system, playerId }: Props) {
 
   async function logDaily(dailyId: string, itemId: string, delta: number) {
     const r = await act(() => system.logDaily(dailyId, itemId, delta));
-    if (r?.completedNow && r.grant) celebrate(r.grant, r.penaltyResolved ? "PENALIDADE ENCERRADA" : "DAILY QUEST CONCLUÍDA");
+    if (r?.completedNow && r.grant) celebrate(r.grant, r.daily.kind === "kovaaks" ? "KOVAAKS CONCLUÍDO" : "AQUECIMENTO CONCLUÍDO");
   }
 
   async function logMatch(input: MatchInput) {
@@ -129,6 +130,7 @@ export function Dashboard({ system, playerId }: Props) {
     onLog: (dailyId: string, itemId: string, delta: number) => void logDaily(dailyId, itemId, delta),
     onToggleAlt: (dailyId: string, itemId: string) => void act(() => system.toggleDailyAlt(dailyId, itemId)),
   };
+  const excuse = (dailyId: string, reason: string) => void act(() => system.excuseDaily(dailyId, reason));
   const onStep = (id: string, stepId: string) => void act(() => system.completeStep(id, stepId));
 
   return (
@@ -184,15 +186,14 @@ export function Dashboard({ system, playerId }: Props) {
         <div className="grid gap-4 lg:grid-cols-[300px_1fr_300px]">
           <div className="grid content-start gap-4">
             <PlayerCard d={d} />
+            {t.configured && <StreakPanel s={d.streaks} />}
           </div>
           <div className="grid content-start gap-4">
             {!t.configured && (
               <TrainingSetup busy={busy} onSubmit={(baseline, sleepTime) => void act(() => system.setupTraining(playerId, { baseline, sleepTime }))} />
             )}
-            {t.penaltyQuest && <DailyQuestPanel daily={t.penaltyQuest} {...dailyHandlers} />}
-            {t.daily && (
-              <DailyQuestPanel daily={t.daily} {...dailyHandlers} onExcuse={(dailyId, reason) => void act(() => system.excuseDaily(dailyId, reason))} />
-            )}
+            {t.daily && <DailyQuestPanel daily={t.daily} {...dailyHandlers} onExcuse={excuse} />}
+            {t.kovaaks && <DailyQuestPanel daily={t.kovaaks} {...dailyHandlers} onExcuse={excuse} />}
             {d.special && (
               <section className="holo">
                 <div className="tag" style={{ color: "var(--color-gold)" }}>[ Desafio especial ]</div>

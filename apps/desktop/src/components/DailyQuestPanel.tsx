@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ACTIVITIES, activeSpec, CHAIN_GROUPS, dailyXp, itemDone, type ActivityUnit, type DailyItem, type DailyQuest } from "@hunter/core";
+import { ACTIVITIES, activeSpec, CHAIN_GROUPS, dailyAp, dailyXp, failedAttributes, isUnlocked, itemDone, type ActivityUnit, type DailyItem, type DailyQuest } from "@hunter/core";
 import { ATTRIBUTE_LABEL } from "./labels.ts";
 
 const UNIT: Record<ActivityUnit, string> = { minutes: " min", bots: " bots", games: " partida(s)", check: "" };
@@ -8,17 +8,27 @@ function fmt(_unit: ActivityUnit, v: number): string {
   return String(v);
 }
 
-function useCountdown(deadlineIso: string): string {
+function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
   }, []);
-  const ms = Date.parse(deadlineIso) - now;
-  if (ms <= 0) return "prazo encerrado";
+  return now;
+}
+
+function left(ms: number): string {
   const h = Math.floor(ms / 3_600_000);
   const m = Math.floor((ms % 3_600_000) / 60_000);
-  return `faltam ${h}h${String(m).padStart(2, "0")}`;
+  return `${h}h${String(m).padStart(2, "0")}`;
+}
+
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+
+/** Cor de cada missão: aquecimento verde, Kovaaks amarelo, não concluída vermelho. */
+export function questColor(d: Pick<DailyQuest, "kind" | "status">): string {
+  if (d.status === "failed" || d.kind === "penalty") return "var(--color-fail)";
+  return d.kind === "kovaaks" ? "var(--color-kovaaks)" : "var(--color-warmup)";
 }
 
 interface Props {
@@ -29,50 +39,55 @@ interface Props {
   onExcuse?: (dailyId: string, reason: string) => void;
 }
 
-/** Painel da Daily Quest (ou da Penalty Quest, em vermelho). */
+/** Painel do aquecimento (verde) ou do Kovaaks (amarelo). Vermelho quando falha. */
 export function DailyQuestPanel({ daily, busy, onLog, onToggleAlt, onExcuse }: Props) {
-  const penalty = daily.kind === "penalty";
-  const accent = penalty ? "var(--color-danger)" : "var(--color-holo2)";
-  const countdown = useCountdown(daily.deadlineAt);
-  const deadline = new Date(daily.deadlineAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const kovaaks = daily.kind === "kovaaks";
+  const accent = questColor(daily);
+  const now = useNow();
+  const unlocked = isUnlocked(daily, new Date(now));
+  const msLeft = Date.parse(daily.deadlineAt) - now;
   const done = daily.items.filter(itemDone).length;
   const open = daily.status === "active";
   const [excusing, setExcusing] = useState(false);
   const [reason, setReason] = useState("");
+  const atRisk = failedAttributes(daily).map((a) => ATTRIBUTE_LABEL[a]);
 
   return (
-    <section
-      className={`holo enter ${penalty ? "hazard" : "holo-focus"}`}
-    >
+    <section className="holo enter" style={{ borderColor: accent, boxShadow: `inset 3px 0 0 ${accent}` }}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="tag" style={{ color: accent }}>
-          [ {penalty ? "PENALTY QUEST" : "DAILY QUEST"} ]
+          [ {kovaaks ? "KOVAAKS · OBRIGATÓRIO" : "AQUECIMENTO · OBRIGATÓRIO"} ]
         </div>
         {open && (
-          <span className="text-xs" style={{ color: penalty ? "var(--color-danger)" : "var(--color-muted)" }}>
-            prazo {deadline} · {countdown}
+          <span className="text-xs text-muted">
+            {unlocked
+              ? `prazo ${hhmm(daily.deadlineAt)} · ${msLeft > 0 ? `faltam ${left(msLeft)}` : "prazo encerrado"}`
+              : `libera às ${hhmm(daily.unlockAt!)} · em ${left(Date.parse(daily.unlockAt!) - now)}`}
           </span>
         )}
       </div>
       <h2 className="display mt-1 text-xl font-bold tracking-wide">{daily.title}</h2>
 
       {daily.status === "completed" && (
-        <p className="display mt-2 text-lg font-bold tracking-widest text-ok">{penalty ? "PENALIDADE ENCERRADA" : "QUEST CONCLUÍDA"}</p>
+        <p className="display mt-2 text-lg font-bold tracking-widest" style={{ color: accent }}>CONCLUÍDO</p>
       )}
-      {daily.status === "failed" && <p className="display mt-2 text-lg font-bold tracking-widest text-danger">QUEST FALHADA</p>}
+      {daily.status === "failed" && <p className="display mt-2 text-lg font-bold tracking-widest" style={{ color: accent }}>NÃO CONCLUÍDO</p>}
       {daily.status === "excused" && <p className="mt-2 text-sm text-muted">Dia de recuperação: {daily.excuseReason}</p>}
 
       {daily.sequential && open && (
         <p className="mt-1 text-xs text-muted">Em ordem: cada treino só libera depois do anterior.</p>
       )}
+      {kovaaks && open && !unlocked && (
+        <p className="mt-1 text-xs" style={{ color: accent }}>🔒 Só libera a partir das 19:00. O treino muda a cada dia: Tracking, Flick Tracking, Flick and Spray, Spray.</p>
+      )}
       <ul className="mt-3 grid gap-2">
         {daily.items.map((item, idx) => {
-          const locked = daily.sequential && daily.items.slice(0, idx).some((i) => !itemDone(i));
+          const locked = !unlocked || (daily.sequential && daily.items.slice(0, idx).some((i) => !itemDone(i)));
           const header = item.group > 0 && item.group !== daily.items[idx - 1]?.group ? CHAIN_GROUPS[item.group] : null;
           return (
             <li key={item.id} className="grid gap-2">
               {header && <div className="tag mt-1 text-ink">{header}</div>}
-              <ItemRow item={item} open={open} busy={busy} penalty={penalty} locked={locked}
+              <ItemRow item={item} open={open} busy={busy} accent={accent} locked={locked}
                 onLog={(delta) => onLog(daily.id, item.id, delta)} onToggleAlt={() => onToggleAlt(daily.id, item.id)} />
             </li>
           );
@@ -81,24 +96,22 @@ export function DailyQuestPanel({ daily, busy, onLog, onToggleAlt, onExcuse }: P
 
       {open && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span style={{ color: daily.penalizable ? "var(--color-danger)" : "var(--color-muted)" }}>
-            {penalty
-              ? "⚠ Enquanto não concluir, a penalidade continua ativa."
-              : daily.penalizable
-                ? "⚠ Se não concluir até o prazo: PENALTY ZONE"
-                : "Dia de teste: sem penalidade"}
+          <span style={{ color: daily.penalizable ? "var(--color-fail)" : "var(--color-muted)" }}>
+            {daily.penalizable
+              ? `⚠ Se não concluir até ${hhmm(daily.deadlineAt)}: −${dailyAp(daily)} AP e −1 TP em ${atRisk.join(", ")}`
+              : kovaaks ? "Primeiro dia do Kovaaks: não desconta nada" : "Dia de teste: não desconta nada"}
           </span>
           <span className="text-muted">
-            {done}/{daily.items.length} · Recompensa: {penalty ? "+30 XP e o fim da penalidade" : `+${dailyXp(daily)} XP · AP · treino`}
+            {done}/{daily.items.length} · Recompensa: +{dailyXp(daily)} XP · +{dailyAp(daily)} AP · treino
           </span>
         </div>
       )}
 
-      {open && onExcuse && !penalty && (
+      {open && onExcuse && (
         <div className="mt-3 border-t border-[var(--line)] pt-2">
           {!excusing ? (
             <button className="text-xs text-muted hover:text-holo2" onClick={() => setExcusing(true)}>
-              Não consigo jogar hoje (doente, sem PC, viagem)
+              {kovaaks ? "Não consigo fazer o Kovaaks hoje" : "Não consigo jogar hoje (doente, sem PC, viagem)"}
             </button>
           ) : (
             <form
@@ -120,8 +133,8 @@ export function DailyQuestPanel({ daily, busy, onLog, onToggleAlt, onExcuse }: P
   );
 }
 
-function ItemRow({ item, open, busy, penalty, locked, onLog, onToggleAlt }: {
-  item: DailyItem; open: boolean; busy: boolean; penalty: boolean; locked: boolean;
+function ItemRow({ item, open, busy, accent, locked, onLog, onToggleAlt }: {
+  item: DailyItem; open: boolean; busy: boolean; accent: string; locked: boolean;
   onLog: (delta: number) => void; onToggleAlt: () => void;
 }) {
   const s = activeSpec(item);
@@ -133,10 +146,10 @@ function ItemRow({ item, open, busy, penalty, locked, onLog, onToggleAlt }: {
   const isCheck = s.unit === "check";
 
   return (
-    <div className="border px-3 py-2.5" style={{ borderColor: ok ? "rgba(23,229,183,.45)" : "rgba(236,232,225,.1)", background: "rgba(15,25,35,.6)", opacity: locked ? 0.45 : 1 }}>
+    <div className="border px-3 py-2.5" style={{ borderColor: ok ? accent : "rgba(236,232,225,.1)", background: "rgba(15,25,35,.6)", opacity: locked ? 0.45 : 1 }}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className={`text-sm ${ok ? "text-ok" : ""}`}>{ok ? "✓ " : locked ? "🔒 " : ""}{s.label}</div>
+          <div className="text-sm" style={ok ? { color: accent } : undefined}>{ok ? "✓ " : locked ? "🔒 " : ""}{s.label}</div>
           <div className="text-[11px] text-muted">
             {ATTRIBUTE_LABEL[s.attribute]}{s.tp ? ` · +${s.tp} TP` : ""}
             {open && item.alt && item.progress === 0 && (
@@ -146,13 +159,13 @@ function ItemRow({ item, open, busy, penalty, locked, onLog, onToggleAlt }: {
             )}
           </div>
         </div>
-        <span className="display text-lg font-bold" style={{ color: ok ? "var(--color-ok)" : penalty ? "var(--color-danger)" : "var(--color-holo2)" }}>
+        <span className="display text-lg font-bold" style={{ color: accent }}>
           {isCheck ? (ok ? "FEITO" : "PENDENTE") : `[ ${fmt(s.unit, item.progress)} / ${fmt(s.unit, s.target)}${UNIT[s.unit]} ]`}
         </span>
       </div>
       {!isCheck && (
         <div className="bar mt-2">
-          <i style={{ width: `${pct}%`, ...(ok ? { background: "var(--color-ok)", boxShadow: "0 0 10px var(--color-ok)" } : {}) }} />
+          <i style={{ width: `${pct}%`, background: accent, boxShadow: ok ? `0 0 10px ${accent}` : "none" }} />
         </div>
       )}
       {open && !locked && (

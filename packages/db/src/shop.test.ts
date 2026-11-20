@@ -39,7 +39,7 @@ async function setup() {
     });
   }
 
-  /** Penalidade gravada direto (o fluxo real já é testado em training.test.ts). */
+  /** Penalidade de versão antiga (antes da 0.3.0) gravada direto no banco. */
   async function addPenalty(level: 1 | 2 | 3, status: Penalty["status"] = "active") {
     await sys.setupTraining(player.id, { baseline: {}, sleepTime: "23:00" });
     const daily = (await sys.syncTraining(player.id)).daily!;
@@ -134,33 +134,14 @@ describe("Reward Shop", () => {
     expect((await c.sys.getShop(c.player.id)).categories.some((k) => k.kind === "essential")).toBe(false);
   });
 
-  it("penalidade ativa bloqueia recompensa de jogo, mas não as outras", async () => {
+  it("Penalty Zone saiu: penalidade antiga não bloqueia nem suspende a loja", async () => {
     const c = await setup();
     await c.giveAp(500);
     const game = await c.reward({ categoryId: "cat-gaming", name: "1h de jogo", costAp: 100, gamingUnlockMinutes: 60 });
-    const serie = await c.reward();
-    await c.addPenalty(1);
-    await expect(c.sys.purchaseReward(c.player.id, game.id, "r1")).rejects.toMatchObject({ code: "penalty_gaming" });
-    expect((await c.sys.purchaseReward(c.player.id, serie.id, "r2")).status).toBe("purchased");
-  });
-
-  it("jogo comprado antes da penalidade não é usado enquanto ela estiver ativa", async () => {
-    const c = await setup();
-    await c.giveAp(500);
-    const game = await c.reward({ categoryId: "cat-gaming", name: "1h de jogo", costAp: 100 });
+    await c.addPenalty(2);
+    expect((await c.sys.getShop(c.player.id)).lock.gamingBlocked).toBe(false);
     const { transaction } = await c.sys.purchaseReward(c.player.id, game.id, "r1");
-    await c.addPenalty(1);
-    await expect(c.sys.redeemPurchase(transaction.id)).rejects.toMatchObject({ code: "penalty_gaming" });
-  });
-
-  it("penalidade nível 2 suspende a loja por 24h, mesmo depois de resolvida", async () => {
-    const c = await setup();
-    await c.giveAp(500);
-    const serie = await c.reward();
-    await c.addPenalty(2, "resolved");
-    await expect(c.sys.purchaseReward(c.player.id, serie.id, "r1")).rejects.toMatchObject({ code: "suspended" });
-    c.clock.advanceMinutes(24 * 60 + 1);
-    expect((await c.sys.purchaseReward(c.player.id, serie.id, "r2")).status).toBe("purchased");
+    expect((await c.sys.redeemPurchase(transaction.id)).status).toBe("redeemed");
   });
 
   it("estoque baixa na compra e volta no estorno; estorno devolve o AP", async () => {

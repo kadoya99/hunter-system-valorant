@@ -35,6 +35,9 @@ function fixed(target: number) {
   return { min: target, goal: target, growth: 1, minIncrement: 0, startRatio: 1, defaultStart: target, baselineQuestion: null };
 }
 
+/** Duração da tarefa diária do Kovaaks. */
+export const KOVAAKS_MINUTES = 15;
+
 export const ACTIVITIES: Record<string, ActivityDef> = {
   drones: {
     code: "drones", label: "Range: atirar nos drones", category: "aim", attribute: "TRACK", unit: "minutes",
@@ -56,12 +59,48 @@ export const ACTIVITIES: Record<string, ActivityDef> = {
     code: "hard_sheriff", label: "Prática de bots no difícil com Sheriff", category: "aim", attribute: "REACT", unit: "bots",
     tp: 3, quickSteps: [10, 20], ...fixed(60),
   },
-  // Só aparece na Penalty Quest.
-  dm_headshot: {
-    code: "dm_headshot", label: "Deathmatch mirando só na cabeça", category: "match", attribute: "XHAIR", unit: "games",
-    tp: 0, quickSteps: [1], ...fixed(1),
+  // Tarefa do Kovaaks: uma por dia, em rodízio de 4 dias (kovaaksFor).
+  kovaaks_tracking: {
+    code: "kovaaks_tracking", label: "Kovaaks: Tracking", category: "aim", attribute: "TRACK", unit: "minutes",
+    tp: 3, quickSteps: [5, 10], ...fixed(KOVAAKS_MINUTES),
+  },
+  kovaaks_flick_tracking: {
+    code: "kovaaks_flick_tracking", label: "Kovaaks: Flick Tracking", category: "aim", attribute: "FLICK", unit: "minutes",
+    tp: 3, quickSteps: [5, 10], ...fixed(KOVAAKS_MINUTES),
+  },
+  kovaaks_flick_spray: {
+    code: "kovaaks_flick_spray", label: "Kovaaks: Flick and Spray", category: "aim", attribute: "XHAIR", unit: "minutes",
+    tp: 3, quickSteps: [5, 10], ...fixed(KOVAAKS_MINUTES),
+  },
+  kovaaks_spray: {
+    code: "kovaaks_spray", label: "Kovaaks: Spray", category: "aim", attribute: "TRACK", unit: "minutes",
+    tp: 3, quickSteps: [5, 10], ...fixed(KOVAAKS_MINUTES),
   },
 };
+
+/* ───────────────────────── Kovaaks ───────────────────────── */
+
+/** A tarefa do Kovaaks só libera a partir das 19:00 (fuso do jogador). */
+export const KOVAAKS_UNLOCK_MINUTES = 19 * 60;
+
+/**
+ * Rodízio pedido em 2026-11-20: 1 Tracking, 2 Flick Tracking, 3 Flick and Spray, 4 Spray.
+ * 2026-11-20 foi o dia 4; 2026-11-21 volta para o dia 1.
+ */
+export const KOVAAKS_ROTATION = ["kovaaks_tracking", "kovaaks_flick_tracking", "kovaaks_flick_spray", "kovaaks_spray"] as const;
+export const KOVAAKS_DAY_ONE = "2026-11-21";
+
+/** Dia do ciclo (1 a 4) e o treino do Kovaaks para o dia do jogo. */
+export function kovaaksFor(gameDay: string): { cycleDay: number; code: (typeof KOVAAKS_ROTATION)[number] } {
+  const utc = (k: string) => {
+    const [y, m, d] = k.split("-").map(Number) as [number, number, number];
+    return Date.UTC(y, m - 1, d);
+  };
+  const diff = Math.round((utc(gameDay) - utc(KOVAAKS_DAY_ONE)) / 86_400_000);
+  const n = KOVAAKS_ROTATION.length;
+  const idx = ((diff % n) + n) % n;
+  return { cycleDay: idx + 1, code: KOVAAKS_ROTATION[idx]! };
+}
 
 export type DayLoad = "normal";
 

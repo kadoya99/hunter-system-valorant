@@ -25,12 +25,13 @@ export function HistoryPanel({ d }: { d: Dashboard }) {
         <ul className="mt-3 grid gap-1.5">
           {d.history.map((h) => {
             const up = h.type === "attr_granted";
+            const lost = h.type === "train_spent";
             return (
               <li key={h.id} className="grid grid-cols-[auto_1fr] gap-x-3 border-b border-[var(--line)] pb-1.5 text-[13px]">
-                <span className="display w-28 font-bold" style={{ color: up ? "var(--color-holo)" : "var(--color-ok)" }}>
+                <span className="display w-28 font-bold" style={{ color: lost ? "var(--color-fail)" : up ? "var(--color-holo)" : "var(--color-ok)" }}>
                   {h.attribute ? ATTRIBUTE_LABEL[h.attribute] : ""}
                   <br />
-                  {up ? (h.source === "baseline" ? `= ${h.amount}` : `+${h.amount}`) : `+${h.amount} TP`}
+                  {up ? (h.source === "baseline" ? `= ${h.amount}` : `+${h.amount}`) : lost ? `−${h.amount} TP` : `+${h.amount} TP`}
                 </span>
                 <span>
                   <span className="text-muted">{SOURCE[h.source]} · {when(h.at)}</span>

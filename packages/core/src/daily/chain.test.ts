@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildDaily, buildPenaltyQuest, initialLevels, logProgress, planDailyRewardEvents, type DailyQuest } from "./daily.ts";
+import { buildDaily, initialLevels, logProgress, planDailyRewardEvents, type DailyQuest } from "./daily.ts";
 
 let n = 0;
 const ids = { next: () => `id-${++n}` };
@@ -50,14 +50,5 @@ describe("cadeia obrigatória da Daily", () => {
     expect(events.find((e) => e.type === "xp_granted")?.amount).toBe(110);
     expect(events.some((e) => e.type === "attr_granted")).toBe(false); // nunca +1 direto
     expect(events.every((e) => e.reason)).toBe(true);
-  });
-
-  it("Penalty Quest não exige ordem e cobra deathmatch de headshot", () => {
-    let d = daily();
-    d = logProgress(d, byCode(d, "drones").id, 10, now);
-    const pq = buildPenaltyQuest({ failed: { ...d, status: "failed" }, penaltyId: "pen", level: 2, gameDay: "2026-11-10", deadlineAt: deadline, now, ids });
-    expect(pq.sequential).toBe(false);
-    expect(pq.items.at(-1)).toMatchObject({ code: "dm_headshot", target: 2 });
-    expect(pq.items.find((i) => i.code === "hard_sheriff")?.target).toBe(30);
   });
 });

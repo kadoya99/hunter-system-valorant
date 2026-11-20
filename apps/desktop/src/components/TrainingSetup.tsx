@@ -29,7 +29,7 @@ export function TrainingSetup({ busy, onSubmit }: Props) {
         <input className="field" type="time" value={sleep} onChange={(e) => setSleep(e.target.value)} required />
       </label>
       <p className="mt-4 text-xs text-muted">
-        Se a Daily não for concluída até a hora de dormir, a Penalty Zone é ativada. Hoje é dia de teste, sem penalidade.
+        Se o aquecimento não for concluído até a hora de dormir, você perde o AP que ele daria e 1 TP em cada atributo do que faltou. Hoje é dia de teste: nada é descontado.
       </p>
       <button className="btn btn-primary mt-4" disabled={busy}>Aceitar o treinamento</button>
     </form>

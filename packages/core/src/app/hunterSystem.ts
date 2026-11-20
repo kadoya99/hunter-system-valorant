@@ -25,25 +25,25 @@ import {
   type Quest,
   type QuestStep,
 } from "../quests/quest.ts";
-import { addDays, daysBetween, gameDayKey, parseHHMM, weekStartOf } from "../time.ts";
+import { addDays, daysBetween, gameDayKey, parseHHMM, weekStartOf, zonedTimeToUtc } from "../time.ts";
+import { KOVAAKS_MINUTES, KOVAAKS_UNLOCK_MINUTES } from "../daily/catalog.ts";
 import {
   adjustLevels,
-  apLossFor,
   buildDaily,
-  buildPenaltyQuest,
+  buildKovaaks,
   deadlineFor,
   evaluateWeek,
   excuseDaily,
   failDaily,
   initialLevels,
   logProgress,
-  PENALTY_RULES,
-  penaltyLevelFor,
   planDailyRewardEvents,
+  planFailureEvents,
+  streakView,
   toggleAlt,
   type DailyQuest,
   type Levels,
-  type Penalty,
+  type StreakView,
 } from "../daily/daily.ts";
 import {
   apEconomy,
@@ -57,7 +57,6 @@ import {
   refundKey,
   shopLock,
   suggestedPrice,
-  SUSPENSION_HOURS,
   tooExpensiveAlert,
   type ApEconomy,
   type NewRewardInput,
@@ -170,15 +169,21 @@ export interface DailyLogResult {
   daily: DailyQuest;
   completedNow: boolean;
   grant: Grant | null;
-  penaltyResolved: boolean;
 }
 
 export interface TrainingState {
   configured: boolean;
+  /** Aquecimento obrigatório (cadeia). */
   daily: DailyQuest | null;
-  penaltyQuest: DailyQuest | null;
-  penalty: Penalty | null;
+  /** Tarefa do Kovaaks do dia, libera às 19:00. */
+  kovaaks: DailyQuest | null;
   levels: Levels;
+}
+
+/** Sequência de dias: aquecimento (verde) e Kovaaks (amarelo). */
+export interface Streaks {
+  warmup: StreakView;
+  kovaaks: StreakView;
 }
 
 export interface Dashboard {
@@ -204,6 +209,7 @@ export interface Dashboard {
   rankChanges: RankChange[];
   achievements: AchievementView[];
   training: TrainingState;
+  streaks: Streaks;
 }
 
 export interface ShopItem {
@@ -715,7 +721,7 @@ export class HunterSystem {
       if (!player.trainingSetupAt) {
         await uow.notifications.insert(
           this.notification(playerId, "info", "Daily Quest ativada",
-            "O aquecimento obrigatório aparece todo dia no seu horário de acordar. Hoje é dia de teste: falhar não gera penalidade."),
+            "O aquecimento aparece todo dia no seu horário de acordar e o Kovaaks libera às 19:00. Hoje é dia de teste: nada é descontado."),
         );
       }
       return levels;
@@ -724,14 +730,14 @@ export class HunterSystem {
 
   /**
    * Coloca o dia em ordem: encerra o que venceu, registra dias perdidos,
-   * aplica penalidade (no máximo uma ativa), avalia a semana anterior e
-   * gera a Daily de hoje. Idempotente: pode chamar quantas vezes quiser.
+   * desconta AP e TP de cada missão falhada, avalia a semana anterior e
+   * gera o aquecimento e o Kovaaks de hoje. Idempotente: pode chamar quantas vezes quiser.
    */
   async syncTraining(playerId: string): Promise<TrainingState> {
     return this.deps.store.transaction(async (uow) => {
       const player = await this.mustPlayer(uow, playerId);
       await this.syncSystemQuests(uow, player);
-      if (!player.trainingSetupAt) return { configured: false, daily: null, penaltyQuest: null, penalty: null, levels: {} };
+      if (!player.trainingSetupAt) return { configured: false, daily: null, kovaaks: null, levels: {} };
 
       const now = this.now();
       const today = this.gameDay(player);
@@ -743,20 +749,18 @@ export class HunterSystem {
         if (now.getTime() < Date.parse(d.deadlineAt)) continue;
         const failed = failDaily(d, now);
         await uow.dailies.update(failed);
-        if (failed.kind === "penalty" && failed.penaltyId) {
-          const p = await uow.penalties.get(failed.penaltyId);
-          if (p && p.status === "active") await uow.penalties.update({ ...p, status: "expired" });
-        }
         if (failed.penalizable) failures.push(failed);
       }
 
-      // 2. Dias em que o app nem foi aberto. A Daily existe mesmo sem você olhar.
+      // 2. Dias em que o app nem foi aberto. A missão existe mesmo sem você olhar.
       const levels = await uow.levels.getAll(playerId);
-      const last = await uow.dailies.latestDay(playerId);
+      const last = await uow.dailies.latestDay(playerId, "daily");
+      const lastKovaaks = await uow.dailies.latestDay(playerId, "kovaaks");
+      let returnProtocol = false;
       if (last) {
         const gap = daysBetween(last, today) - 1;
         const missed = Math.min(gap, 14);
-        const returnProtocol = gap >= RETURN_PROTOCOL_DAYS;
+        returnProtocol = gap >= RETURN_PROTOCOL_DAYS;
         for (let i = 1; i <= missed; i++) {
           const day = addDays(last, i);
           const ghost = failDaily(
@@ -773,27 +777,28 @@ export class HunterSystem {
         if (returnProtocol) {
           await uow.notifications.insert(
             this.notification(playerId, "info", "Return Protocol",
-              `${gap} dias sem registro. Nenhuma penalidade aplicada. Missão de hoje normal: comece pelo item mais fácil.`),
+              `${gap} dias sem registro. Nada foi descontado. Missão de hoje normal: comece pelo item mais fácil.`),
           );
+        }
+      }
+      // Kovaaks: só conta dia perdido depois que a tarefa já existia.
+      if (lastKovaaks) {
+        const missed = Math.min(daysBetween(lastKovaaks, today) - 1, 14);
+        for (let i = 1; i <= missed; i++) {
+          const day = addDays(lastKovaaks, i);
+          const ghost = failDaily(this.kovaaksQuest(player, day, levels, !returnProtocol && day !== setupDay), now);
+          await uow.dailies.insert(ghost);
+          if (ghost.penalizable) failures.push(ghost);
         }
       }
 
-      // 3. Penalidade: uma por vez, nunca acumula.
-      if (failures.length > 0) {
-        const active = await uow.penalties.active(playerId);
-        if (active) {
-          await uow.notifications.insert(
-            this.notification(playerId, "warning", "Missão falhada", "Já existe uma penalidade ativa. Conclua a Penalty Quest para encerrar."),
-          );
-        } else {
-          await this.applyPenalty(uow, player, failures[failures.length - 1]!, today, now);
-        }
-      }
+      // 3. Cada missão falhada desconta AP e TP. Sem Penalty Zone.
+      for (const f of failures) await this.applyFailure(uow, player, f, today, now);
 
       // 4. Avaliação da semana anterior (sobe, mantém ou desce as metas).
       await this.evaluatePreviousWeek(uow, playerId, today, levels);
 
-      // 5. Daily de hoje.
+      // 5. Aquecimento de hoje.
       let daily = await uow.dailies.getByDay(playerId, today, "daily");
       if (!daily) {
         const lv = await uow.levels.getAll(playerId);
@@ -804,17 +809,33 @@ export class HunterSystem {
         });
         await uow.dailies.insert(daily);
         await uow.notifications.insert(
-          this.notification(playerId, "info", "Daily Quest disponível", `${daily.title}. Prazo: ${this.fmtTime(daily.deadlineAt, player)}.`),
+          this.notification(playerId, "info", "Aquecimento disponível", `${daily.title}. Prazo: ${this.fmtTime(daily.deadlineAt, player)}.`),
         );
       }
 
-      return {
-        configured: true,
-        daily,
-        penaltyQuest: await uow.dailies.getByDay(playerId, today, "penalty"),
-        penalty: await uow.penalties.active(playerId),
-        levels: await uow.levels.getAll(playerId),
-      };
+      // 6. Kovaaks de hoje. O primeiro de todos (dia em que a tarefa chegou) não desconta.
+      let kovaaks = await uow.dailies.getByDay(playerId, today, "kovaaks");
+      if (!kovaaks) {
+        kovaaks = this.kovaaksQuest(player, today, levels, lastKovaaks !== null && today !== setupDay);
+        await uow.dailies.insert(kovaaks);
+        await uow.notifications.insert(
+          this.notification(playerId, "info", "Kovaaks de hoje", `${kovaaks.items[0]!.label}, ${kovaaks.items[0]!.target} min. Libera às 19:00.`),
+        );
+      }
+
+      return { configured: true, daily, kovaaks, levels: await uow.levels.getAll(playerId) };
+    });
+  }
+
+  /** Kovaaks do dia: libera às 19:00 no fuso do jogador e vence na hora de dormir. */
+  private kovaaksQuest(player: Player, day: string, levels: Levels, penalizable: boolean): DailyQuest {
+    const deadlineAt = this.deadline(player, day);
+    const unlockAt = zonedTimeToUtc(day, KOVAAKS_UNLOCK_MINUTES, player.timeZone);
+    // Se ele dorme antes de dar tempo de fazer, não tem como cobrar.
+    const fits = deadlineAt.getTime() - unlockAt.getTime() >= KOVAAKS_MINUTES * 60_000;
+    return buildKovaaks({
+      playerId: player.id, gameDay: day, deadlineAt, unlockAt, now: this.now(), levels,
+      penalizable: penalizable && fits, ids: this.deps.ids,
     });
   }
 
@@ -822,42 +843,20 @@ export class HunterSystem {
     return new Intl.DateTimeFormat("pt-BR", { timeZone: p.timeZone, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
   }
 
-  private async applyPenalty(uow: UnitOfWork, player: Player, failed: DailyQuest, today: string, now: Date): Promise<void> {
-    const weekAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString();
-    const level = penaltyLevelFor(await uow.penalties.countSince(player.id, weekAgo));
-    const balance = (await uow.progression.getState(player.id)).apBalance;
-    const apLost = apLossFor(level, balance);
-    const penaltyId = this.deps.ids.next();
-    const quest = buildPenaltyQuest({
-      failed, penaltyId, level, gameDay: today, deadlineAt: this.deadline(player, today), now, ids: this.deps.ids,
+  /** Missão falhada: perde o AP que ela daria e 1 TP em cada atributo do que faltou. */
+  private async applyFailure(uow: UnitOfWork, player: Player, failed: DailyQuest, today: string, now: Date): Promise<void> {
+    const state = await uow.progression.getState(player.id);
+    const events = planFailureEvents(failed, {
+      now, gameDay: today, apBalance: state.apBalance, training: state.training, deviceId: this.deps.deviceId,
+      ids: this.deps.ids, hlc: () => this.hlc.tick(now.getTime()), ruleVersion: RULE_VERSION, rewards: this.deps.rewards,
     });
-    const penalty: Penalty = {
-      id: penaltyId,
-      playerId: player.id,
-      level,
-      reason: `${failed.title} (${failed.gameDay}) não concluída`,
-      sourceDailyId: failed.id,
-      startedAt: now.toISOString(),
-      blockEndsAt: new Date(now.getTime() + PENALTY_RULES[level].blockMinutes * 60_000).toISOString(),
-      status: "active",
-      resolvedAt: null,
-      penaltyQuestId: quest.id,
-      apLost,
-    };
-    await uow.penalties.insert(penalty);
-    // Se já existe uma Penalty Quest hoje (de uma penalidade expirada), não cria outra no mesmo dia.
-    if (!(await uow.dailies.getByDay(player.id, today, "penalty"))) await uow.dailies.insert(quest);
-    if (apLost > 0) {
-      await this.grant(uow, player, [{
-        id: this.deps.ids.next(), playerId: player.id, type: "ap_spent", amount: apLost, attribute: null,
-        sourceType: "system", sourceId: penaltyId, idempotencyKey: `penalty:${penaltyId}:ap`,
-        occurredAt: now.toISOString(), gameDay: today, hlc: this.hlc.tick(now.getTime()),
-        deviceId: this.deps.deviceId, ruleVersion: RULE_VERSION, reason: "Penalidade por Daily Quest não concluída",
-      }], { convertTraining: false });
-    }
+    const name = failed.kind === "kovaaks" ? "Kovaaks" : "Aquecimento";
+    if (events.length) await this.grant(uow, player, events, { convertTraining: false, checkAchievements: false });
+    const ap = events.filter((e) => e.type === "ap_spent").reduce((acc, e) => acc + e.amount, 0);
+    const tp = events.filter((e) => e.type === "train_spent").map((e) => ATTRIBUTE_INFO[e.attribute!].name);
+    const lost = [ap > 0 ? `−${ap} AP` : null, tp.length ? `−1 TP em ${tp.join(", ")}` : null].filter(Boolean).join(" · ");
     await uow.notifications.insert(
-      this.notification(player.id, "warning", `PENALTY ZONE · nível ${level}`,
-        `${penalty.reason}. ${apLost > 0 ? `-${apLost} AP. ` : ""}Conclua a Penalty Quest de hoje para encerrar.`),
+      this.notification(player.id, "warning", `${name} não concluído`, `${failed.gameDay}. ${lost || "Nada a descontar (saldo zerado)."}`),
     );
   }
 
@@ -891,7 +890,7 @@ export class HunterSystem {
       const now = this.now();
       const next = logProgress(d, itemId, delta, now);
       await uow.dailies.update(next);
-      if (next.status !== "completed") return { daily: next, completedNow: false, grant: null, penaltyResolved: false };
+      if (next.status !== "completed") return { daily: next, completedNow: false, grant: null };
 
       const gameDay = this.gameDay(player);
       const today = await uow.progression.dailyTotals(player.id, gameDay);
@@ -901,20 +900,10 @@ export class HunterSystem {
       });
       const g = await this.grant(uow, player, events);
 
-      let penaltyResolved = false;
-      if (next.kind === "penalty" && next.penaltyId) {
-        const p = await uow.penalties.get(next.penaltyId);
-        if (p && p.status === "active") {
-          await uow.penalties.update({ ...p, status: "resolved", resolvedAt: now.toISOString() });
-          penaltyResolved = true;
-          await uow.notifications.insert(this.notification(player.id, "info", "Penalidade encerrada", "Penalty Quest concluída. Restrições removidas."));
-        }
-      } else {
-        await uow.notifications.insert(
-          this.notification(player.id, "reward", "Daily Quest concluída", `+${g.xp} XP · +${g.ap} AP. Recompensa entregue.`),
-        );
-      }
-      return { daily: next, completedNow: true, grant: g, penaltyResolved };
+      await uow.notifications.insert(
+        this.notification(player.id, "reward", next.kind === "kovaaks" ? "Kovaaks concluído" : "Aquecimento concluído", `+${g.xp} XP · +${g.ap} AP. Recompensa entregue.`),
+      );
+      return { daily: next, completedNow: true, grant: g };
     });
   }
 
@@ -932,6 +921,11 @@ export class HunterSystem {
       const d = await this.mustDaily(uow, dailyId);
       const next = excuseDaily(d, reason, this.now());
       await uow.dailies.update(next);
+      // "Não consigo jogar hoje" no aquecimento vale também para o Kovaaks do mesmo dia.
+      if (d.kind === "daily") {
+        const k = await uow.dailies.getByDay(d.playerId, d.gameDay, "kovaaks");
+        if (k && k.status === "active") await uow.dailies.update(excuseDaily(k, reason, this.now()));
+      }
       await uow.notifications.insert(
         this.notification(d.playerId, "info", "Dia de recuperação registrado", `Motivo: ${next.excuseReason}. Sem penalidade. Descanse.`),
       );
@@ -941,12 +935,9 @@ export class HunterSystem {
 
   /* ───────────── Reward Shop (Fase 5) ───────────── */
 
-  private async lockFor(uow: UnitOfWork, playerId: string, now: Date): Promise<ShopLock> {
-    const since = new Date(now.getTime() - SUSPENSION_HOURS * 3_600_000).toISOString();
-    const recent = await uow.penalties.listSince(playerId, since);
-    const active = await uow.penalties.active(playerId);
-    if (active && !recent.some((p) => p.id === active.id)) recent.push(active);
-    return shopLock(recent, now);
+  /** Sem Penalty Zone desde a 0.3.0: a loja não trava mais por penalidade. */
+  private async lockFor(_uow: UnitOfWork, _playerId: string, now: Date): Promise<ShopLock> {
+    return shopLock([], now);
   }
 
   private apEvent(player: Player, type: "ap_spent" | "ap_granted", amount: number, sourceId: string, key: string, now: Date): ProgressionEvent {
@@ -1130,7 +1121,7 @@ export class HunterSystem {
         rankHold: await this.rankHoldFor(uow, player, status.final),
         integration: { riotId: integ.riotId, region: integ.region, hasKey: integ.apiKey.length > 0, rankGate: integ.rankGate, lastImportAt: integ.lastImportAt },
         history: events
-          .filter((e) => e.type === "attr_granted" || e.type === "train_granted")
+          .filter((e) => e.type === "attr_granted" || e.type === "train_granted" || (e.type === "train_spent" && e.sourceType === "system"))
           .slice(-HISTORY_LIMIT)
           .reverse()
           .map((e) => ({ id: e.id, at: e.occurredAt, type: e.type, attribute: e.attribute && isAttribute(e.attribute) ? e.attribute : null, amount: e.amount, source: e.sourceType, reason: e.reason })),
@@ -1139,12 +1130,17 @@ export class HunterSystem {
         training: {
           configured: player.trainingSetupAt !== null,
           daily: await uow.dailies.getByDay(playerId, gameDay, "daily"),
-          penaltyQuest: await uow.dailies.getByDay(playerId, gameDay, "penalty"),
-          penalty: await uow.penalties.active(playerId),
+          kovaaks: await uow.dailies.getByDay(playerId, gameDay, "kovaaks"),
           levels: await uow.levels.getAll(playerId),
         },
+        streaks: await this.streaksOf(uow, playerId, gameDay),
       };
     });
+  }
+
+  private async streaksOf(uow: UnitOfWork, playerId: string, today: string): Promise<Streaks> {
+    const all = await uow.dailies.listBetween(playerId, "0000-01-01", today);
+    return { warmup: streakView(all, "daily", today), kovaaks: streakView(all, "kovaaks", today) };
   }
 
   async rankHistory(playerId: string): Promise<RankChange[]> {

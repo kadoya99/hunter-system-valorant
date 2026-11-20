@@ -38,7 +38,8 @@ export interface DailyRepository {
   get(id: string): Promise<DailyQuest | null>;
   getByDay(playerId: string, gameDay: string, kind: DailyKind): Promise<DailyQuest | null>;
   listActive(playerId: string): Promise<DailyQuest[]>;
-  latestDay(playerId: string): Promise<string | null>;
+  /** Último dia do jogo com missão deste tipo. */
+  latestDay(playerId: string, kind: DailyKind): Promise<string | null>;
   listBetween(playerId: string, fromDay: string, toDay: string): Promise<DailyQuest[]>;
   /** Quantos itens com este código foram cumpridos (para liberar níveis do desafio social). */
   countDoneItems(playerId: string, code: string): Promise<number>;

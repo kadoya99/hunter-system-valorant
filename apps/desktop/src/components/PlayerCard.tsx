@@ -68,10 +68,6 @@ export function PlayerCard({ d }: { d: Dashboard }) {
         <span className="text-muted">AP</span>
         <b className="display text-lg text-gold">{progression.apBalance}</b>
       </div>
-      <div className="flex justify-between">
-        <span className="text-muted">Penalidades ativas</span>
-        {d.training.penalty ? <b className="text-danger">1 · nível {d.training.penalty.level}</b> : <b className="text-ok">0</b>}
-      </div>
     </section>
   );
 }

@@ -7,6 +7,7 @@ import { addDays, weekdayOf, zonedTimeToUtc } from "../time.ts";
 import {
   ACTIVITIES,
   ALTERNATIVES,
+  kovaaksFor,
   LOAD_FACTOR,
   WEEK_PLAN,
   type ActivityCategory,
@@ -17,7 +18,11 @@ import {
 
 /* ───────────────────────── tipos ───────────────────────── */
 
-export type DailyKind = "daily" | "penalty";
+/**
+ * daily = aquecimento obrigatório (cadeia). kovaaks = tarefa do Kovaaks, libera às 19:00.
+ * penalty só existe no histórico de versões antigas: a Penalty Zone saiu na 0.3.0.
+ */
+export type DailyKind = "daily" | "kovaaks" | "penalty";
 export type DailyStatus = "active" | "completed" | "failed" | "excused";
 
 export interface ItemSpec {
@@ -53,6 +58,8 @@ export interface DailyQuest {
   /** Cada item só libera depois que o anterior estiver completo. */
   sequential: boolean;
   deadlineAt: string;
+  /** Antes disso não aceita progresso (Kovaaks: 19:00). null = livre desde o início do dia. */
+  unlockAt: string | null;
   items: DailyItem[];
   createdAt: string;
   updatedAt: string;
@@ -184,7 +191,33 @@ export function buildDaily(input: BuildDailyInput): DailyQuest {
     penalizable: input.penalizable,
     sequential: plan.sequential,
     deadlineAt: input.deadlineAt.toISOString(),
+    unlockAt: null,
     items,
+    createdAt: t,
+    updatedAt: t,
+    completedAt: null,
+    excuseReason: null,
+    penaltyId: null,
+  };
+}
+
+/** Tarefa obrigatória do Kovaaks do dia: um treino do rodízio, libera em `unlockAt`. */
+export function buildKovaaks(input: Omit<BuildDailyInput, "levels"> & { unlockAt: Date; levels?: Levels }): DailyQuest {
+  const { cycleDay, code } = kovaaksFor(input.gameDay);
+  const main = spec(code, targetFor(code, input.levels ?? {}, "normal"));
+  const t = input.now.toISOString();
+  return {
+    id: input.ids.next(),
+    playerId: input.playerId,
+    gameDay: input.gameDay,
+    kind: "kovaaks",
+    title: `Kovaaks · dia ${cycleDay} de 4`,
+    status: "active",
+    penalizable: input.penalizable,
+    sequential: false,
+    deadlineAt: input.deadlineAt.toISOString(),
+    unlockAt: input.unlockAt.toISOString(),
+    items: [{ ...main, id: input.ids.next(), progress: 0, anchor: "A partir das 19:00", group: 0, alt: null, usingAlt: false }],
     createdAt: t,
     updatedAt: t,
     completedAt: null,
@@ -212,10 +245,16 @@ function assertOpen(d: DailyQuest, now: Date): void {
   if (now.getTime() >= Date.parse(d.deadlineAt)) throw new DomainError("daily_expired", "O prazo desta missão já terminou");
 }
 
+/** A missão já liberou? (Kovaaks só a partir das 19:00.) */
+export function isUnlocked(d: Pick<DailyQuest, "unlockAt">, now: Date): boolean {
+  return !d.unlockAt || now.getTime() >= Date.parse(d.unlockAt);
+}
+
 /** Soma (ou desfaz, com delta negativo) progresso num item. Fecha a missão se tudo bater. */
 export function logProgress(d: DailyQuest, itemId: string, delta: number, now: Date): DailyQuest {
   assertOpen(d, now);
   if (!Number.isFinite(delta) || delta === 0) throw new DomainError("invalid_delta", "Valor inválido");
+  if (!isUnlocked(d, now)) throw new DomainError("not_unlocked_yet", "O Kovaaks só libera a partir das 19:00");
   const idx = d.items.findIndex((i) => i.id === itemId);
   const item = d.items[idx];
   if (!item) throw new DomainError("item_not_found", "Item não encontrado");
@@ -258,23 +297,20 @@ export function failDaily(d: DailyQuest, now: Date): DailyQuest {
 
 /** "Estou doente / com dor": encerra sem penalidade e sem recompensa. Fica no histórico. */
 export function excuseDaily(d: DailyQuest, reason: string, now: Date): DailyQuest {
-  if (d.kind !== "daily") throw new DomainError("cannot_excuse_penalty", "Penalty Quest não pode ser dispensada");
+  if (d.kind === "penalty") throw new DomainError("cannot_excuse_penalty", "Penalty Quest não pode ser dispensada");
   assertOpen(d, now);
   const r = reason.trim();
   if (!r) throw new DomainError("reason_required", "Diga o motivo em poucas palavras");
   return { ...d, status: "excused", excuseReason: r.slice(0, 200), updatedAt: now.toISOString() };
 }
 
-/* ───────────────────────── penalidade ───────────────────────── */
+/* ───────────────────────── falha ───────────────────────── */
 
+/**
+ * Penalidade antiga (Penalty Zone). Não é mais criada desde a 0.3.0; o tipo
+ * fica porque o histórico e o banco ainda guardam as de versões anteriores.
+ */
 export type PenaltyLevel = 1 | 2 | 3;
-
-export const PENALTY_RULES: Record<PenaltyLevel, { blockMinutes: number; apPct: number; extraDeathmatches: number }> = {
-  1: { blockMinutes: 120, apPct: 0.05, extraDeathmatches: 1 },
-  2: { blockMinutes: 240, apPct: 0.1, extraDeathmatches: 2 },
-  // Teto de 10% do saldo: a perda máxima de uma penalidade é 10% do AP.
-  3: { blockMinutes: 480, apPct: 0.1, extraDeathmatches: 3 },
-};
 
 export interface Penalty {
   id: string;
@@ -283,7 +319,6 @@ export interface Penalty {
   reason: string;
   sourceDailyId: string;
   startedAt: string;
-  /** Fim do bloqueio de jogos (aplicado de verdade na Fase 4). */
   blockEndsAt: string;
   status: "active" | "resolved" | "expired";
   resolvedAt: string | null;
@@ -291,63 +326,115 @@ export interface Penalty {
   apLost: number;
 }
 
-/** Nível cresce com reincidência na semana, mas para em 3. */
-export function penaltyLevelFor(penaltiesLast7Days: number): PenaltyLevel {
-  return Math.min(3, penaltiesLast7Days + 1) as PenaltyLevel;
+/** TP descontados em cada atributo que a missão falhada iria subir. */
+export const FAIL_TP_LOSS = 1;
+
+/** AP que a missão daria se fosse concluída (sem teto diário). É o que se perde ao falhar. */
+export function dailyAp(d: Pick<DailyQuest, "kind" | "items">, cfg: RewardConfig = DEFAULT_REWARDS): number {
+  return Math.round(dailyXp(d) * cfg.apRatio);
 }
 
-export function apLossFor(level: PenaltyLevel, apBalance: number): number {
-  return Math.floor(apBalance * PENALTY_RULES[level].apPct);
+/** Atributos dos itens que ficaram sem concluir, sem repetir. */
+export function failedAttributes(d: Pick<DailyQuest, "items">): Attribute[] {
+  return [...new Set(d.items.filter((i) => !itemDone(i)).map((i) => activeSpec(i).attribute))];
+}
+
+export interface FailureContext {
+  now: Date;
+  gameDay: string;
+  apBalance: number;
+  training: Partial<Record<Attribute, number>>;
+  deviceId: string;
+  ids: IdGenerator;
+  hlc: () => string;
+  ruleVersion: number;
+  rewards?: RewardConfig;
 }
 
 /**
- * Penalty Quest: metade do que faltou da missão falhada (no máximo 5 itens)
- * + deathmatch só de headshot conforme o nível. Prazo: hoje. Sem ordem obrigatória.
+ * Falhou o prazo: perde o AP que a missão daria e 1 TP em cada atributo
+ * dos itens que ficaram sem concluir. Nada fica negativo: o desconto para
+ * no saldo que existe. Atributo nunca desce.
  */
-export function buildPenaltyQuest(input: {
-  failed: DailyQuest;
-  penaltyId: string;
-  level: PenaltyLevel;
-  gameDay: string;
-  deadlineAt: Date;
-  now: Date;
-  ids: IdGenerator;
-}): DailyQuest {
-  const leftovers: DailyItem[] = input.failed.items
-    .filter((i) => !itemDone(i))
-    .slice(0, MAX_DAILY_ITEMS - 1)
-    .map((i) => {
-      const s = activeSpec(i);
-      const half = Math.max(1, roundFor(s.unit, (s.target - i.progress) / 2));
-      return { ...s, target: half, id: input.ids.next(), progress: 0, anchor: "Hoje, antes de jogar ranqueada", group: 0, alt: null, usingAlt: false };
-    });
-  const extra: DailyItem = {
-    ...spec("dm_headshot", PENALTY_RULES[input.level].extraDeathmatches),
-    id: input.ids.next(),
-    progress: 0,
-    anchor: "Agora",
-    group: 0,
-    alt: null,
-    usingAlt: false,
+export function planFailureEvents(d: DailyQuest, ctx: FailureContext): ProgressionEvent[] {
+  if (d.status !== "failed") throw new DomainError("daily_not_failed", "Missão não falhou");
+  if (!d.penalizable || d.kind === "penalty") return [];
+  const ap = Math.min(dailyAp(d, ctx.rewards), Math.max(0, ctx.apBalance));
+  const name = d.kind === "kovaaks" ? "Kovaaks" : "Aquecimento";
+  const base_ = {
+    playerId: d.playerId, sourceType: "system" as const, sourceId: d.id, occurredAt: ctx.now.toISOString(),
+    gameDay: ctx.gameDay, deviceId: ctx.deviceId, ruleVersion: ctx.ruleVersion,
+    reason: `${name} não concluído (${d.gameDay})`,
   };
-  const t = input.now.toISOString();
-  return {
-    id: input.ids.next(),
-    playerId: input.failed.playerId,
-    gameDay: input.gameDay,
-    kind: "penalty",
-    title: `Penalty Quest · nível ${input.level}`,
-    status: "active",
-    penalizable: true,
-    sequential: false,
-    deadlineAt: input.deadlineAt.toISOString(),
-    items: [...leftovers, extra],
-    createdAt: t,
-    updatedAt: t,
-    completedAt: null,
-    excuseReason: null,
-    penaltyId: input.penaltyId,
-  };
+  const events: ProgressionEvent[] = [];
+  const key = `daily:${d.id}:failed`;
+  if (ap > 0) events.push({ ...base_, type: "ap_spent", amount: ap, attribute: null, idempotencyKey: `${key}:ap`, id: ctx.ids.next(), hlc: ctx.hlc() });
+  for (const a of failedAttributes(d)) {
+    const loss = Math.min(FAIL_TP_LOSS, ctx.training[a] ?? 0);
+    if (loss > 0) events.push({ ...base_, type: "train_spent", amount: loss, attribute: a, idempotencyKey: `${key}:train:${a}`, id: ctx.ids.next(), hlc: ctx.hlc() });
+  }
+  return events;
+}
+
+/* ───────────────────────── sequência ───────────────────────── */
+
+export type DayMark = "done" | "failed" | "excused" | "today" | "none";
+
+export interface StreakView {
+  kind: "daily" | "kovaaks";
+  streak: number;
+  best: number;
+  /** A última missão fechada falhou (ou ficou um dia sem missão): a sequência quebrou. */
+  broken: boolean;
+  totalDone: number;
+  /** Últimos N dias, do mais antigo para hoje. */
+  days: { day: string; mark: DayMark }[];
+}
+
+/**
+ * Como no Hunter System original: concluída soma; dia de recuperação não
+ * soma nem quebra; falha quebra; dia sem missão também quebra.
+ * A missão de hoje ainda aberta não quebra.
+ */
+export function streakOf(dailies: readonly DailyQuest[], kind: "daily" | "kovaaks", today: string): { streak: number; best: number; broken: boolean } {
+  const own = dailies.filter((d) => d.kind === kind).sort((a, b) => a.gameDay.localeCompare(b.gameDay));
+  let run = 0;
+  let best = 0;
+  let broken = false;
+  let prevDay: string | null = null;
+  for (const d of own) {
+    if (prevDay && addDays(prevDay, 1) !== d.gameDay && d.status !== "excused") {
+      run = 0;
+      broken = true;
+    }
+    if (d.status === "completed") {
+      run++;
+      broken = false;
+    } else if (d.status === "failed" || (d.status === "active" && d.gameDay !== today)) {
+      run = 0;
+      broken = true;
+    }
+    best = Math.max(best, run);
+    prevDay = d.gameDay;
+  }
+  return { streak: run, best, broken };
+}
+
+export function streakView(dailies: readonly DailyQuest[], kind: "daily" | "kovaaks", today: string, span = 28): StreakView {
+  const byDay = new Map(dailies.filter((d) => d.kind === kind).map((d) => [d.gameDay, d]));
+  const days: StreakView["days"] = [];
+  for (let i = span - 1; i >= 0; i--) {
+    const day = addDays(today, -i);
+    const d = byDay.get(day);
+    let mark: DayMark = "none";
+    if (d?.status === "completed") mark = "done";
+    else if (d?.status === "failed") mark = "failed";
+    else if (d?.status === "excused") mark = "excused";
+    else if (day === today) mark = "today";
+    days.push({ day, mark });
+  }
+  const { streak, best, broken } = streakOf(dailies, kind, today);
+  return { kind, streak, best, broken, totalDone: [...byDay.values()].filter((d) => d.status === "completed").length, days };
 }
 
 /* ───────────────────────── recompensa ───────────────────────── */
@@ -363,34 +450,39 @@ export interface DailyRewardContext {
   rewards?: RewardConfig;
 }
 
+/** XP da tarefa do Kovaaks concluída (AP = 25%: 10). */
+export const KOVAAKS_XP = 40;
+
 /** TP extras em Mentalidade por fechar a cadeia inteira (consistência). */
 export const DAILY_MIND_BONUS = 2;
 
 export function dailyXp(d: Pick<DailyQuest, "kind" | "items">): number {
-  return d.kind === "daily" ? 60 + 10 * d.items.length : 30;
+  if (d.kind === "daily") return 60 + 10 * d.items.length;
+  return d.kind === "kovaaks" ? KOVAAKS_XP : 30;
 }
 
 /**
  * Recompensa só na conclusão total, como no anime.
  * Daily: 60 + 10 por item de XP, AP = 25% do XP, TP de cada item no atributo dele
- * e +2 TP em Mentalidade. Penalty Quest: 30 XP, sem AP, +1 TP em Mentalidade.
+ * e +2 TP em Mentalidade. Kovaaks: 40 XP, 10 AP e o TP do treino do dia.
  */
 export function planDailyRewardEvents(d: DailyQuest, ctx: DailyRewardContext): ProgressionEvent[] {
   if (d.status !== "completed") throw new DomainError("daily_not_completed", "Missão ainda não concluída");
   const cfg = ctx.rewards ?? DEFAULT_REWARDS;
   const xp = applyDailySoftCap(dailyXp(d), ctx.xpToday, cfg);
-  const ap = d.kind === "daily" ? Math.round(xp * cfg.apRatio) : 0;
+  const ap = d.kind === "penalty" ? 0 : Math.round(xp * cfg.apRatio);
 
   const tp: Partial<Record<Attribute, number>> = {};
   const add = (a: Attribute, n: number) => {
     if (n > 0) tp[a] = (tp[a] ?? 0) + n;
   };
-  if (d.kind === "daily") for (const i of d.items) add(activeSpec(i).attribute, activeSpec(i).tp);
-  add("MIND", d.kind === "daily" ? DAILY_MIND_BONUS : 1);
+  if (d.kind !== "penalty") for (const i of d.items) add(activeSpec(i).attribute, activeSpec(i).tp);
+  if (d.kind === "daily") add("MIND", DAILY_MIND_BONUS);
+  if (d.kind === "penalty") add("MIND", 1);
 
   const key = `daily:${d.id}:completed`;
   const t = ctx.now.toISOString();
-  const why = d.kind === "daily" ? `Daily Quest concluída (${d.gameDay})` : `Penalty Quest concluída (${d.gameDay})`;
+  const why = { daily: `Aquecimento concluído (${d.gameDay})`, kovaaks: `Kovaaks concluído (${d.gameDay})`, penalty: `Penalty Quest concluída (${d.gameDay})` }[d.kind];
   const base_ = {
     playerId: d.playerId, sourceType: "quest" as const, sourceId: d.id, occurredAt: t,
     gameDay: ctx.gameDay, deviceId: ctx.deviceId, ruleVersion: ctx.ruleVersion, reason: why,

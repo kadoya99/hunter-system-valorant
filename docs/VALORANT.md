@@ -50,9 +50,41 @@ Cadeia obrigatória, igual todo dia. Cada item só libera depois do anterior:
 | 2 | Bots com Sheriff | 2 min | Flick | 1 |
 | 3 | Bots no difícil com Sheriff | 60 bots | Reação | 3 |
 
-Concluir tudo: 110 XP, 28 AP e +2 TP em Mentalidade (consistência).
+Concluir tudo: 110 XP, 28 AP e +2 TP em Mentalidade (consistência). Na tela o aquecimento é **verde**.
 
-Prazo: hora de dormir. Não concluiu → Penalty Zone (uma penalidade por vez, nível 1 a 3, perde 5–10% do AP). A Penalty Quest pede metade do que faltou, sem ordem, mais 1 a 3 deathmatches só de headshot. "Não consigo jogar hoje" encerra o dia sem penalidade e sem recompensa. Sumir 3+ dias ativa o Return Protocol, também sem penalidade.
+## Kovaaks (`core/src/daily/catalog.ts`, `buildKovaaks` em `daily.ts`)
+
+Tarefa obrigatória, uma por dia, separada do aquecimento. Só aceita progresso a partir das **19:00** (fuso do jogador). Na tela é **amarela**.
+
+O treino muda todo dia num ciclo de 4, ancorado em 21/11/2026 = dia 1 (`kovaaksFor`):
+
+| Dia do ciclo | Treino | Meta | Atributo | TP |
+|---:|---|---:|---|---:|
+| 1 | Tracking | 15 min | Tracking | 3 |
+| 2 | Flick Tracking | 15 min | Flick | 3 |
+| 3 | Flick and Spray | 15 min | Crosshair | 3 |
+| 4 | Spray | 15 min | Tracking | 3 |
+
+20/11/2026 foi o dia 4 (Spray). Concluir: 40 XP e 10 AP. O primeiro Kovaaks de cada instalação não desconta nada (chegou no meio do dia). Se a hora de dormir cair antes de dar 15 min depois das 19:00, também não desconta.
+
+## Não concluiu (`planFailureEvents` em `daily.ts`)
+
+A Penalty Zone saiu na 0.3.0. Agora, quando o prazo (hora de dormir) passa:
+
+- perde o AP que a missão daria: **28 AP** no aquecimento, **10 AP** no Kovaaks;
+- perde **1 TP** em cada atributo dos itens que ficaram sem concluir (atributo repetido conta uma vez; item feito não desconta).
+
+Nada fica negativo: o desconto para no saldo que existe, e o atributo em si nunca desce. Cada desconto vira evento no livro-razão com o motivo e aparece no Histórico em vermelho. Dia em que o app nem abriu conta como não concluído. "Não consigo jogar hoje" encerra o aquecimento e o Kovaaks do dia sem desconto e sem recompensa. Sumir 3+ dias ativa o Return Protocol: nada é descontado.
+
+A migração `0007_kovaaks` encerra a penalidade e a Penalty Quest que estivessem abertas. A loja não trava mais por penalidade.
+
+## Sequência de dias (`streakOf` / `streakView` em `daily.ts`)
+
+Como no Hunter System original, com duas sequências separadas: aquecimento (verde) e Kovaaks (amarelo).
+
+- Concluído soma 1. Dia de recuperação não soma nem quebra. Não concluído ou dia sem missão quebra.
+- A missão de hoje ainda aberta não quebra.
+- Sequência quebrada aparece em **vermelho**, e o calendário de 28 dias marca de vermelho cada dia não concluído.
 
 ## Missões semanais e desafios especiais (`core/src/quests/valorantQuests.ts`)
 
@@ -85,7 +117,7 @@ O resumo mostra vitórias, K/D, ACS, HS%, ADR e a variação do ACS (consistênc
 
 ## Banco
 
-Migrações 0001–0003 vêm do Hunter System original sem alteração. A `0006_only_competitive` apaga as partidas não competitivas que a 0.2.0 importou. A `0004_valorant` reconstrói as tabelas que tinham a lista antiga de atributos e cria `rank_changes`, `matches` e `achievements`. O app usa o identificador `com.hunter.valorant`, então nunca abre o banco do app original.
+Migrações 0001–0003 vêm do Hunter System original sem alteração. A `0006_only_competitive` apaga as partidas não competitivas que a 0.2.0 importou. A `0007_kovaaks` aceita o tipo `kovaaks` em `daily_quests`, cria a coluna `unlock_at` e encerra a Penalty Zone que estivesse aberta. A `0004_valorant` reconstrói as tabelas que tinham a lista antiga de atributos e cria `rank_changes`, `matches` e `achievements`. O app usa o identificador `com.hunter.valorant`, então nunca abre o banco do app original.
 
 ## Importação automática (HenrikDev API)
 
