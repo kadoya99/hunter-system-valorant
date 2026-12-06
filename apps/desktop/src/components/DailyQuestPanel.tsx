@@ -61,7 +61,7 @@ export function DailyQuestPanel({ daily, busy, onLog, onToggleAlt, onExcuse }: P
         {open && (
           <span className="text-xs text-muted">
             {unlocked
-              ? `prazo ${hhmm(daily.deadlineAt)} · ${msLeft > 0 ? `faltam ${left(msLeft)}` : "prazo encerrado"}`
+              ? `o dia vira às ${hhmm(daily.deadlineAt)} · ${msLeft > 0 ? `faltam ${left(msLeft)}` : "dia encerrado"}`
               : `libera às ${hhmm(daily.unlockAt!)} · em ${left(Date.parse(daily.unlockAt!) - now)}`}
           </span>
         )}
@@ -76,9 +76,6 @@ export function DailyQuestPanel({ daily, busy, onLog, onToggleAlt, onExcuse }: P
 
       {daily.sequential && open && (
         <p className="mt-1 text-xs text-muted">Em ordem: cada treino só libera depois do anterior.</p>
-      )}
-      {kovaaks && open && !unlocked && (
-        <p className="mt-1 text-xs" style={{ color: accent }}>🔒 Só libera a partir das 19:00. O treino muda a cada dia: Tracking, Flick Tracking, Flick and Spray, Spray.</p>
       )}
       <ul className="mt-3 grid gap-2">
         {daily.items.map((item, idx) => {
@@ -98,7 +95,7 @@ export function DailyQuestPanel({ daily, busy, onLog, onToggleAlt, onExcuse }: P
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span style={{ color: daily.penalizable ? "var(--color-fail)" : "var(--color-muted)" }}>
             {daily.penalizable
-              ? `⚠ Se não concluir até ${hhmm(daily.deadlineAt)}: −${dailyAp(daily)} AP e −1 TP em ${atRisk.join(", ")}`
+              ? `⚠ Se o dia virar (${hhmm(daily.deadlineAt)}) sem concluir: −${dailyAp(daily)} AP e −1 TP em ${atRisk.join(", ")}`
               : kovaaks ? "Primeiro dia do Kovaaks: não desconta nada" : "Dia de teste: não desconta nada"}
           </span>
           <span className="text-muted">

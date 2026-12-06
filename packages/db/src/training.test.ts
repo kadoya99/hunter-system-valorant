@@ -34,9 +34,8 @@ describe("regras puras", () => {
     expect(evaluateWeek([mk("completed"), mk("failed"), mk("failed")]).verdict).toBe("down");
   });
 
-  it("prazo é a hora de dormir no fuso do jogador", () => {
-    expect(deadlineFor("2026-11-09", 23 * 60, 7 * 60, TZ).toISOString()).toBe("2026-11-10T02:00:00.000Z");
-    expect(deadlineFor("2026-11-09", 60, 7 * 60, TZ).toISOString()).toBe("2026-11-10T04:00:00.000Z");
+  it("a missão vale até o reset das 06:00 do dia seguinte, no fuso do jogador", () => {
+    expect(deadlineFor("2026-11-09", TZ).toISOString()).toBe("2026-11-10T09:00:00.000Z");
   });
 });
 
@@ -70,12 +69,12 @@ describe("Daily Quest de Valorant", () => {
     expect((await ctx.sys.syncTraining(player.id)).configured).toBe(false);
   });
 
-  it("cadeia de 3 missões, prazo 23:00, dia da calibração não penaliza", async () => {
+  it("cadeia de 3 missões, vale até 06:00, dia da calibração não penaliza", async () => {
     await calibrate();
     const d = (await ctx.sys.syncTraining(player.id)).daily!;
     expect(d.items.map((i) => i.code)).toEqual(["drones", "bots_vandal", "bots_guardian", "bots_sheriff", "hard_sheriff"]);
     expect(d.sequential).toBe(true);
-    expect(d.deadlineAt).toBe("2026-11-10T02:00:00.000Z");
+    expect(d.deadlineAt).toBe("2026-11-10T09:00:00.000Z");
     expect(d.penalizable).toBe(false);
     expect((await ctx.sys.syncTraining(player.id)).daily!.id).toBe(d.id);
   });
@@ -143,15 +142,13 @@ describe("Daily Quest de Valorant", () => {
     expect((await stateOf()).training).toEqual(after.training);
   });
 
-  it("Kovaaks: só libera às 19:00, rodízio do dia e recompensa própria", async () => {
+  it("Kovaaks: livre desde a virada, rodízio do dia e recompensa própria", async () => {
     await calibrate();
     const t = await ctx.sys.syncTraining(player.id); // segunda 09/11, 08:00
     const k = t.kovaaks!;
     expect(k.items[0]!.code).toBe("kovaaks_tracking"); // 09/11 cai no dia 1 do ciclo
-    expect(k.unlockAt).toBe("2026-11-09T22:00:00.000Z");
+    expect(k.unlockAt).toBeNull();
     expect(k.penalizable).toBe(false); // primeiro Kovaaks da instalação
-    await expect(ctx.sys.logDaily(k.id, k.items[0]!.id, 5)).rejects.toMatchObject({ code: "not_unlocked_yet" });
-    ctx.clock.advanceMinutes(11 * 60); // 19:00
     const r = await ctx.sys.logDaily(k.id, k.items[0]!.id, 15);
     expect(r.completedNow).toBe(true);
     expect(r.grant!.xp).toBe(40);
@@ -258,5 +255,68 @@ describe("Kovaaks já em andamento antes do app (dias 1 a 3 feitos)", () => {
     expect((await ctx.sys.syncTraining(id)).kovaaks!.items[0]!.code).toBe("kovaaks_tracking");
     expect((await ctx.sys.getDashboard(id)).streaks.kovaaks.streak).toBe(4);
     ctx.db.close();
+  });
+});
+
+describe("reset às 06:00, sem horário limite no dia", () => {
+  let ctx: Awaited<ReturnType<typeof setup>>;
+  beforeEach(async () => {
+    ctx = await setup(); // segunda 09/11, 08:00 (Despertar pediu 07:00, mas o dia vira às 06:00)
+    await ctx.sys.setupTraining(ctx.player.id, { baseline: {} });
+    await ctx.sys.syncTraining(ctx.player.id);
+    ctx.clock.advanceDays(1); // terça 10/11, 08:00
+  });
+  afterEach(() => ctx.db.close());
+  const ap = async () => (await ctx.sys.getDashboard(ctx.player.id)).progression.apBalance;
+
+  it("o Despertar grava a virada às 06:00, seja qual for o horário informado", async () => {
+    expect((await ctx.sys.getPlayer())!.dayBoundaryMinutes).toBe(360);
+  });
+
+  it("completar às 05:59 ainda vale para o dia anterior", async () => {
+    const t = await ctx.sys.syncTraining(ctx.player.id);
+    ctx.clock.advanceMinutes(21 * 60 + 59); // quarta 11/11, 05:59
+    expect((await ctx.sys.syncTraining(ctx.player.id)).daily!.id).toBe(t.daily!.id); // ainda é terça
+    const r = await finish(ctx.sys, t.daily!);
+    expect(r.completedNow).toBe(true);
+    await ctx.sys.logDaily(t.kovaaks!.id, t.kovaaks!.items[0]!.id, 15); // Kovaaks também vale até 05:59
+    const before = await ap();
+    ctx.clock.advanceMinutes(1); // 06:00
+    const wed = await ctx.sys.syncTraining(ctx.player.id);
+    expect(wed.daily!.gameDay).toBe("2026-11-11");
+    expect((await ctx.store.read((u) => u.dailies.get(t.daily!.id)))?.status).toBe("completed");
+    expect((await ctx.store.read((u) => u.dailies.get(t.kovaaks!.id)))?.status).toBe("completed");
+    expect(await ap()).toBe(before); // nada descontado
+    const s = (await ctx.sys.getDashboard(ctx.player.id)).streaks;
+    expect(s.warmup.broken).toBe(false);
+    expect(s.kovaaks.broken).toBe(false);
+  });
+
+  it("às 06:00 o dia vira e o anterior incompleto falha", async () => {
+    const t = await ctx.sys.syncTraining(ctx.player.id);
+    await ctx.sys.logDaily(t.daily!.id, t.daily!.items[0]!.id, 10);
+    ctx.clock.advanceMinutes(21 * 60 + 59); // 05:59: ainda aberto
+    expect((await ctx.store.read((u) => u.dailies.get(t.daily!.id)))?.status).toBe("active");
+    ctx.clock.advanceMinutes(1); // 06:00
+    await expect(ctx.sys.logDaily(t.daily!.id, t.daily!.items[1]!.id, 5)).rejects.toMatchObject({ code: "daily_expired" });
+    await ctx.sys.syncTraining(ctx.player.id);
+    expect((await ctx.store.read((u) => u.dailies.get(t.daily!.id)))?.status).toBe("failed");
+    expect((await ctx.store.read((u) => u.dailies.get(t.kovaaks!.id)))?.status).toBe("failed");
+    const s = (await ctx.sys.getDashboard(ctx.player.id)).streaks;
+    expect(s.warmup).toMatchObject({ streak: 0, broken: true });
+    expect(s.kovaaks).toMatchObject({ broken: true });
+  });
+
+  it("quem já tinha instalado: virada vai para 06:00 e a missão aberta perde o prazo da hora de dormir", async () => {
+    const t = await ctx.sys.syncTraining(ctx.player.id);
+    await ctx.db.run("UPDATE player SET day_boundary_minutes = 540");
+    await ctx.db.run("UPDATE daily_quests SET deadline_at = '2026-11-11T02:00:00.000Z' WHERE id = ?", [t.daily!.id]); // 23:00, prazo antigo
+    await ctx.db.run("DELETE FROM schema_migrations WHERE version = 8");
+    expect(await migrate(ctx.db)).toEqual([8]);
+    expect((await ctx.sys.getPlayer())!.dayBoundaryMinutes).toBe(360);
+    ctx.clock.advanceMinutes(15 * 60); // terça 23:00: com o prazo antigo já teria falhado
+    const again = await ctx.sys.syncTraining(ctx.player.id);
+    expect(again.daily!.deadlineAt).toBe("2026-11-11T09:00:00.000Z");
+    expect(again.daily!.status).toBe("active");
   });
 });

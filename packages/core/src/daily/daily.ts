@@ -19,7 +19,7 @@ import {
 /* ───────────────────────── tipos ───────────────────────── */
 
 /**
- * daily = aquecimento obrigatório (cadeia). kovaaks = tarefa do Kovaaks, libera às 19:00.
+ * daily = aquecimento obrigatório (cadeia). kovaaks = tarefa do Kovaaks, livre desde a virada das 06:00.
  * penalty só existe no histórico de versões antigas: a Penalty Zone saiu na 0.3.0.
  */
 export type DailyKind = "daily" | "kovaaks" | "penalty";
@@ -149,9 +149,12 @@ function spec(code: string, target: number): ItemSpec {
   return { code, label: a.label, unit: a.unit, attribute: a.attribute, category: a.category, target, tp: a.tp };
 }
 
-export function deadlineFor(gameDay: string, sleepMinutes: number, boundaryMinutes: number, timeZone: string): Date {
-  const day = sleepMinutes <= boundaryMinutes ? addDays(gameDay, 1) : gameDay;
-  return zonedTimeToUtc(day, sleepMinutes, timeZone);
+/** O dia do jogo vira às 06:00 para todo mundo (pedido de 2026-12-02). */
+export const DAY_RESET_MINUTES = 6 * 60;
+
+/** Sem horário limite dentro do dia: a missão vale até o reset das 06:00 do dia seguinte. */
+export function deadlineFor(gameDay: string, timeZone: string): Date {
+  return zonedTimeToUtc(addDays(gameDay, 1), DAY_RESET_MINUTES, timeZone);
 }
 
 export interface BuildDailyInput {
@@ -201,8 +204,8 @@ export function buildDaily(input: BuildDailyInput): DailyQuest {
   };
 }
 
-/** Tarefa obrigatória do Kovaaks do dia: um treino do rodízio, libera em `unlockAt`. */
-export function buildKovaaks(input: Omit<BuildDailyInput, "levels"> & { unlockAt: Date; levels?: Levels }): DailyQuest {
+/** Tarefa obrigatória do Kovaaks do dia: um treino do rodízio, livre desde a virada das 06:00. */
+export function buildKovaaks(input: Omit<BuildDailyInput, "levels"> & { levels?: Levels }): DailyQuest {
   const { cycleDay, code } = kovaaksFor(input.gameDay);
   const main = spec(code, targetFor(code, input.levels ?? {}, "normal"));
   const t = input.now.toISOString();
@@ -216,8 +219,8 @@ export function buildKovaaks(input: Omit<BuildDailyInput, "levels"> & { unlockAt
     penalizable: input.penalizable,
     sequential: false,
     deadlineAt: input.deadlineAt.toISOString(),
-    unlockAt: input.unlockAt.toISOString(),
-    items: [{ ...main, id: input.ids.next(), progress: 0, anchor: "A partir das 19:00", group: 0, alt: null, usingAlt: false }],
+    unlockAt: null,
+    items: [{ ...main, id: input.ids.next(), progress: 0, anchor: "Até as 06:00", group: 0, alt: null, usingAlt: false }],
     createdAt: t,
     updatedAt: t,
     completedAt: null,
@@ -245,7 +248,7 @@ function assertOpen(d: DailyQuest, now: Date): void {
   if (now.getTime() >= Date.parse(d.deadlineAt)) throw new DomainError("daily_expired", "O prazo desta missão já terminou");
 }
 
-/** A missão já liberou? (Kovaaks só a partir das 19:00.) */
+/** A missão já liberou? Nenhuma missão nova tem `unlockAt` desde a 0.4.0. */
 export function isUnlocked(d: Pick<DailyQuest, "unlockAt">, now: Date): boolean {
   return !d.unlockAt || now.getTime() >= Date.parse(d.unlockAt);
 }
@@ -254,7 +257,7 @@ export function isUnlocked(d: Pick<DailyQuest, "unlockAt">, now: Date): boolean 
 export function logProgress(d: DailyQuest, itemId: string, delta: number, now: Date): DailyQuest {
   assertOpen(d, now);
   if (!Number.isFinite(delta) || delta === 0) throw new DomainError("invalid_delta", "Valor inválido");
-  if (!isUnlocked(d, now)) throw new DomainError("not_unlocked_yet", "O Kovaaks só libera a partir das 19:00");
+  if (!isUnlocked(d, now)) throw new DomainError("not_unlocked_yet", "Esta missão ainda não liberou");
   const idx = d.items.findIndex((i) => i.id === itemId);
   const item = d.items[idx];
   if (!item) throw new DomainError("item_not_found", "Item não encontrado");

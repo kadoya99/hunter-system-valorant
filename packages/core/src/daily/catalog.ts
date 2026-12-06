@@ -80,9 +80,6 @@ export const ACTIVITIES: Record<string, ActivityDef> = {
 
 /* ───────────────────────── Kovaaks ───────────────────────── */
 
-/** A tarefa do Kovaaks só libera a partir das 19:00 (fuso do jogador). */
-export const KOVAAKS_UNLOCK_MINUTES = 19 * 60;
-
 /**
  * Rodízio pedido em 2026-11-20: 1 Tracking, 2 Flick Tracking, 3 Flick and Spray, 4 Spray.
  * 2026-11-20 foi o dia 4; 2026-11-21 volta para o dia 1.

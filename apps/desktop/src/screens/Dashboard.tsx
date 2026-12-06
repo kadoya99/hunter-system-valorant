@@ -190,7 +190,7 @@ export function Dashboard({ system, playerId }: Props) {
           </div>
           <div className="grid content-start gap-4">
             {!t.configured && (
-              <TrainingSetup busy={busy} onSubmit={(baseline, sleepTime) => void act(() => system.setupTraining(playerId, { baseline, sleepTime }))} />
+              <TrainingSetup busy={busy} onSubmit={(baseline) => void act(() => system.setupTraining(playerId, { baseline }))} />
             )}
             {t.daily && <DailyQuestPanel daily={t.daily} {...dailyHandlers} onExcuse={excuse} />}
             {t.kovaaks && <DailyQuestPanel daily={t.kovaaks} {...dailyHandlers} onExcuse={excuse} />}

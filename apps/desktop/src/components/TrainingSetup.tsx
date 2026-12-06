@@ -1,17 +1,15 @@
-import { useState, type FormEvent } from "react";
+import type { FormEvent } from "react";
 
 interface Props {
   busy: boolean;
-  onSubmit: (baseline: Record<string, number | null>, sleepTime: string) => void;
+  onSubmit: (baseline: Record<string, number | null>) => void;
 }
 
-/** Ativação da Daily Quest: só precisa do horário de dormir (prazo). As metas da cadeia são fixas. */
+/** Ativação da Daily Quest. As metas da cadeia são fixas e o dia vira às 06:00. */
 export function TrainingSetup({ busy, onSubmit }: Props) {
-  const [sleep, setSleep] = useState("23:00");
-
   function submit(e: FormEvent) {
     e.preventDefault();
-    onSubmit({}, sleep);
+    onSubmit({});
   }
 
   return (
@@ -24,12 +22,8 @@ export function TrainingSetup({ busy, onSubmit }: Props) {
         <li><b className="text-holo">3.</b> 60 bots no difícil de Sheriff</li>
       </ol>
       <p className="mt-2 text-xs text-muted">Em ordem: cada treino só libera depois do anterior.</p>
-      <label className="mt-4 grid max-w-xs gap-1 text-xs text-muted">
-        Que horas você dorme? (prazo da Daily Quest)
-        <input className="field" type="time" value={sleep} onChange={(e) => setSleep(e.target.value)} required />
-      </label>
       <p className="mt-4 text-xs text-muted">
-        Se o aquecimento não for concluído até a hora de dormir, você perde o AP que ele daria e 1 TP em cada atributo do que faltou. Hoje é dia de teste: nada é descontado.
+        Sem horário limite: o aquecimento vale até as 06:00 do dia seguinte. Se o dia virar sem concluir, você perde o AP que ele daria e 1 TP em cada atributo do que faltou. Hoje é dia de teste: nada é descontado.
       </p>
       <button className="btn btn-primary mt-4" disabled={busy}>Aceitar o treinamento</button>
     </form>

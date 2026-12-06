@@ -52,9 +52,15 @@ Cadeia obrigatória, igual todo dia. Cada item só libera depois do anterior:
 
 Concluir tudo: 110 XP, 28 AP e +2 TP em Mentalidade (consistência). Na tela o aquecimento é **verde**.
 
+## Reset às 06:00 (`DAY_RESET_MINUTES` e `deadlineFor` em `daily.ts`)
+
+Desde a 0.4.0 o dia do jogo vira às **06:00** para todo mundo. As missões obrigatórias (aquecimento e Kovaaks) não têm horário limite dentro do dia: valem até as 06:00 do dia seguinte. Completar às 05:59 conta para o dia anterior; às 06:00 o dia vira e o que estiver incompleto fica como não concluído.
+
+O Despertar não pergunta mais o horário de acordar, e a ativação do treino não pergunta mais a hora de dormir. Lembretes no Windows: 21:00 e 23:00 (`reminders.ts`), se ainda houver missão pendente.
+
 ## Kovaaks (`core/src/daily/catalog.ts`, `buildKovaaks` em `daily.ts`)
 
-Tarefa obrigatória, uma por dia, separada do aquecimento. Só aceita progresso a partir das **19:00** (fuso do jogador). Na tela é **amarela**.
+Tarefa obrigatória, uma por dia, separada do aquecimento. Libera junto com a virada do dia, às **06:00**, e vale até as 06:00 do dia seguinte (até a 0.3.1 só liberava às 19:00). Na tela é **amarela**.
 
 O treino muda todo dia num ciclo de 4, ancorado em 21/11/2026 = dia 1 (`kovaaksFor`):
 
@@ -65,11 +71,11 @@ O treino muda todo dia num ciclo de 4, ancorado em 21/11/2026 = dia 1 (`kovaaksF
 | 3 | Flick and Spray | 15 min | Crosshair | 3 |
 | 4 | Spray | 15 min | Tracking | 3 |
 
-20/11/2026 foi o dia 4 (Spray). Os dias 1 a 3 desse ciclo (17, 18 e 19/11) ele já tinha feito antes do app: entram como concluídos só para a sequência (`KOVAAKS_DONE_BEFORE_APP`), sem XP, AP ou TP. Concluir: 40 XP e 10 AP. O primeiro Kovaaks de cada instalação não desconta nada (chegou no meio do dia). Se a hora de dormir cair antes de dar 15 min depois das 19:00, também não desconta.
+20/11/2026 foi o dia 4 (Spray). Os dias 1 a 3 desse ciclo (17, 18 e 19/11) ele já tinha feito antes do app: entram como concluídos só para a sequência (`KOVAAKS_DONE_BEFORE_APP`), sem XP, AP ou TP. Concluir: 40 XP e 10 AP. O primeiro Kovaaks de cada instalação não desconta nada (chegou no meio do dia).
 
 ## Não concluiu (`planFailureEvents` em `daily.ts`)
 
-A Penalty Zone saiu na 0.3.0. Agora, quando o prazo (hora de dormir) passa:
+A Penalty Zone saiu na 0.3.0. Agora, quando o dia vira às 06:00 com a missão incompleta:
 
 - perde o AP que a missão daria: **28 AP** no aquecimento, **10 AP** no Kovaaks;
 - perde **1 TP** em cada atributo dos itens que ficaram sem concluir (atributo repetido conta uma vez; item feito não desconta).
@@ -117,7 +123,7 @@ O resumo mostra vitórias, K/D, ACS, HS%, ADR e a variação do ACS (consistênc
 
 ## Banco
 
-Migrações 0001–0003 vêm do Hunter System original sem alteração. A `0006_only_competitive` apaga as partidas não competitivas que a 0.2.0 importou. A `0007_kovaaks` aceita o tipo `kovaaks` em `daily_quests`, cria a coluna `unlock_at` e encerra a Penalty Zone que estivesse aberta. A `0004_valorant` reconstrói as tabelas que tinham a lista antiga de atributos e cria `rank_changes`, `matches` e `achievements`. O app usa o identificador `com.hunter.valorant`, então nunca abre o banco do app original.
+Migrações 0001–0003 vêm do Hunter System original sem alteração. A `0006_only_competitive` apaga as partidas não competitivas que a 0.2.0 importou. A `0007_kovaaks` aceita o tipo `kovaaks` em `daily_quests`, cria a coluna `unlock_at` e encerra a Penalty Zone que estivesse aberta. A `0008_reset_6h` muda a virada de quem já tinha instalado para 06:00; o prazo das missões ainda abertas é corrigido pelo core no primeiro sync. A `0009_kovaaks_6h` tira o horário das 19:00 do Kovaaks já criado. A `0004_valorant` reconstrói as tabelas que tinham a lista antiga de atributos e cria `rank_changes`, `matches` e `achievements`. O app usa o identificador `com.hunter.valorant`, então nunca abre o banco do app original.
 
 ## Importação automática (HenrikDev API)
 

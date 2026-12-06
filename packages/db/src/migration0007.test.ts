@@ -21,7 +21,7 @@ describe("migração 0007 (Kovaaks e fim da Penalty Zone)", () => {
        VALUES ('pen1', 'p', 1, 'teste', 'd1', '2026-11-19T10:00:00Z', '2026-11-19T12:00:00Z', 'active', 'pq1', 3)`,
     );
 
-    expect(await migrate(db)).toEqual([7]);
+    expect(await migrate(db, MIGRATIONS.filter((m) => m.version <= 7))).toEqual([7]);
 
     expect(await db.get("SELECT status, resolved_at IS NOT NULL AS r, ap_lost FROM penalties WHERE id = 'pen1'")).toEqual({ status: "resolved", r: 1, ap_lost: 3 });
     expect(await db.get("SELECT status, excuse_reason FROM daily_quests WHERE id = 'pq1'")).toMatchObject({ status: "excused" });

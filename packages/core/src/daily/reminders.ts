@@ -5,8 +5,8 @@ import { dailyAp, itemDone } from "./daily.ts";
  * Lembretes da Daily Quest. A UI chama isto a cada minuto (inclusive com a
  * janela escondida na bandeja) e manda para o Windows o que vier.
  *
- * Os horários são relativos ao prazo, então mudam junto se ele mudar a hora
- * de dormir. Com prazo às 23:00: 20:00 e 22:00.
+ * As missões valem até o reset das 06:00 do dia seguinte. Os avisos saem
+ * 9h e 7h antes disso: 21:00 e 23:00.
  */
 export interface Reminder {
   /** Chave estável: o mesmo lembrete nunca dispara duas vezes. */
@@ -18,8 +18,8 @@ export interface Reminder {
 }
 
 export const REMINDER_SLOTS = [
-  { slot: "3h", minutesBefore: 180, summon: false },
-  { slot: "1h", minutesBefore: 60, summon: true },
+  { slot: "21h", minutesBefore: 9 * 60, summon: false },
+  { slot: "23h", minutesBefore: 7 * 60, summon: true },
 ] as const;
 
 export function dueReminders(dailies: readonly DailyQuest[], now: Date, alreadySent: ReadonlySet<string>): Reminder[] {
@@ -39,13 +39,12 @@ export function dueReminders(dailies: readonly DailyQuest[], now: Date, alreadyS
     if (alreadySent.has(key)) continue;
 
     const pending = d.items.filter((i) => !itemDone(i)).length;
-    const hours = s.minutesBefore / 60;
     const name = d.kind === "kovaaks" ? "KOVAAKS" : "AQUECIMENTO";
     out.push({
       key,
       summon: s.summon,
-      title: `${name} · faltam ${hours}h`,
-      body: `${pending} de ${d.items.length} ${pending === 1 ? "item pendente" : "itens pendentes"}. Prazo às ${hhmm(d.deadlineAt)}. Se não concluir, perde ${dailyAp(d)} AP e 1 TP em cada atributo do que faltou.`,
+      title: `${name} PENDENTE`,
+      body: `${pending} de ${d.items.length} ${pending === 1 ? "item pendente" : "itens pendentes"}. O dia vira às ${hhmm(d.deadlineAt)}. Se virar sem concluir, perde ${dailyAp(d)} AP e 1 TP em cada atributo do que faltou.`,
     });
   }
   return out;

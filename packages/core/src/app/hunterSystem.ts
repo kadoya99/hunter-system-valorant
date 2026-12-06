@@ -25,12 +25,13 @@ import {
   type Quest,
   type QuestStep,
 } from "../quests/quest.ts";
-import { addDays, daysBetween, gameDayKey, parseHHMM, weekStartOf, zonedTimeToUtc } from "../time.ts";
-import { KOVAAKS_DONE_BEFORE_APP, KOVAAKS_MINUTES, KOVAAKS_UNLOCK_MINUTES } from "../daily/catalog.ts";
+import { addDays, daysBetween, gameDayKey, parseHHMM, weekStartOf } from "../time.ts";
+import { KOVAAKS_DONE_BEFORE_APP } from "../daily/catalog.ts";
 import {
   adjustLevels,
   buildDaily,
   buildKovaaks,
+  DAY_RESET_MINUTES,
   deadlineFor,
   evaluateWeek,
   excuseDaily,
@@ -90,7 +91,8 @@ export interface HunterSystemDeps {
 export interface AwakenInput {
   name: string;
   timeZone: string;
-  wakeTime: string;
+  /** Ignorado desde a 0.4.0: o dia vira às 06:00 para todo mundo. */
+  wakeTime?: string;
   /** Atributos iniciais (0..100). Sem isso usa a linha de base de 2026-11-09. */
   baseline?: AttributeMap;
   valorantElo?: string;
@@ -100,7 +102,8 @@ export interface AwakenInput {
 export interface TrainingSetupInput {
   /** Máximo atual por atividade (código → valor). null/0 = não sabe. */
   baseline: Partial<Record<string, number | null>>;
-  sleepTime: string;
+  /** Sem efeito no prazo desde a 0.4.0 (as missões valem até as 06:00). */
+  sleepTime?: string;
 }
 
 export interface Grant {
@@ -175,7 +178,7 @@ export interface TrainingState {
   configured: boolean;
   /** Aquecimento obrigatório (cadeia). */
   daily: DailyQuest | null;
-  /** Tarefa do Kovaaks do dia, libera às 19:00. */
+  /** Tarefa do Kovaaks do dia, livre desde as 06:00. */
   kovaaks: DailyQuest | null;
   levels: Levels;
 }
@@ -263,7 +266,7 @@ export class HunterSystem {
   }
 
   private deadline(p: Player, gameDay: string): Date {
-    return deadlineFor(gameDay, p.sleepMinutes, p.dayBoundaryMinutes, p.timeZone);
+    return deadlineFor(gameDay, p.timeZone);
   }
 
   /* ───────────── jogador ───────────── */
@@ -278,7 +281,6 @@ export class HunterSystem {
     } catch {
       throw new DomainError("invalid_timezone", `Fuso horário inválido: ${input.timeZone}`);
     }
-    const boundary = parseHHMM(input.wakeTime);
     const baseline = input.baseline ?? DEFAULT_BASELINE;
     for (const a of ATTRIBUTES) {
       const v = baseline[a];
@@ -294,7 +296,7 @@ export class HunterSystem {
         id: this.deps.ids.next(),
         name,
         timeZone: input.timeZone,
-        dayBoundaryMinutes: boundary,
+        dayBoundaryMinutes: DAY_RESET_MINUTES,
         rank: "E",
         createdAt: t,
         awakenedAt: t,
@@ -711,17 +713,17 @@ export class HunterSystem {
 
   /** Calibração: linha de base e horário de dormir. Pode refazer; sobrescreve as metas. */
   async setupTraining(playerId: string, input: TrainingSetupInput): Promise<Levels> {
-    const sleep = parseHHMM(input.sleepTime);
+    const sleep = input.sleepTime ? parseHHMM(input.sleepTime) : null;
     return this.deps.store.transaction(async (uow) => {
       const player = await this.mustPlayer(uow, playerId);
       const t = this.now().toISOString();
       const levels = initialLevels(input.baseline);
       await uow.levels.setAll(playerId, levels, t);
-      await uow.players.updateTraining(playerId, sleep, player.trainingSetupAt ?? t);
+      await uow.players.updateTraining(playerId, sleep ?? player.sleepMinutes, player.trainingSetupAt ?? t);
       if (!player.trainingSetupAt) {
         await uow.notifications.insert(
           this.notification(playerId, "info", "Daily Quest ativada",
-            "O aquecimento aparece todo dia no seu horário de acordar e o Kovaaks libera às 19:00. Hoje é dia de teste: nada é descontado."),
+            "O aquecimento e o Kovaaks aparecem todo dia às 06:00 e valem até as 06:00 do dia seguinte. Hoje é dia de teste: nada é descontado."),
         );
       }
       return levels;
@@ -744,8 +746,12 @@ export class HunterSystem {
       const setupDay = gameDayKey(new Date(player.trainingSetupAt), player.timeZone, player.dayBoundaryMinutes);
       const failures: DailyQuest[] = [];
 
-      // 1. Missões ativas que venceram.
-      for (const d of await uow.dailies.listActive(playerId)) {
+      // 1. Missões ativas que venceram. Missão criada antes da 0.4.0 tinha prazo na hora de dormir:
+      // passa a valer até o reset das 06:00.
+      for (const stored of await uow.dailies.listActive(playerId)) {
+        const resetAt = this.deadline(player, stored.gameDay).toISOString();
+        const d = stored.kind !== "penalty" && stored.deadlineAt !== resetAt ? { ...stored, deadlineAt: resetAt } : stored;
+        if (d !== stored) await uow.dailies.update(d);
         if (now.getTime() < Date.parse(d.deadlineAt)) continue;
         const failed = failDaily(d, now);
         await uow.dailies.update(failed);
@@ -809,7 +815,7 @@ export class HunterSystem {
         });
         await uow.dailies.insert(daily);
         await uow.notifications.insert(
-          this.notification(playerId, "info", "Aquecimento disponível", `${daily.title}. Prazo: ${this.fmtTime(daily.deadlineAt, player)}.`),
+          this.notification(playerId, "info", "Aquecimento disponível", `${daily.title}. Vale até as 06:00 de amanhã.`),
         );
       }
 
@@ -819,7 +825,7 @@ export class HunterSystem {
         kovaaks = this.kovaaksQuest(player, today, levels, lastKovaaks !== null && today !== setupDay);
         await uow.dailies.insert(kovaaks);
         await uow.notifications.insert(
-          this.notification(playerId, "info", "Kovaaks de hoje", `${kovaaks.items[0]!.label}, ${kovaaks.items[0]!.target} min. Libera às 19:00.`),
+          this.notification(playerId, "info", "Kovaaks de hoje", `${kovaaks.items[0]!.label}, ${kovaaks.items[0]!.target} min. Vale até as 06:00 de amanhã.`),
         );
       }
 
@@ -840,20 +846,13 @@ export class HunterSystem {
     });
   }
 
-  /** Kovaaks do dia: libera às 19:00 no fuso do jogador e vence na hora de dormir. */
+  /** Kovaaks do dia: livre desde a virada das 06:00 e vale até a próxima. */
   private kovaaksQuest(player: Player, day: string, levels: Levels, penalizable: boolean): DailyQuest {
-    const deadlineAt = this.deadline(player, day);
-    const unlockAt = zonedTimeToUtc(day, KOVAAKS_UNLOCK_MINUTES, player.timeZone);
-    // Se ele dorme antes de dar tempo de fazer, não tem como cobrar.
-    const fits = deadlineAt.getTime() - unlockAt.getTime() >= KOVAAKS_MINUTES * 60_000;
     return buildKovaaks({
-      playerId: player.id, gameDay: day, deadlineAt, unlockAt, now: this.now(), levels,
-      penalizable: penalizable && fits, ids: this.deps.ids,
+      playerId: player.id, gameDay: day, deadlineAt: this.deadline(player, day),
+      now: this.now(), levels,
+      penalizable, ids: this.deps.ids,
     });
-  }
-
-  private fmtTime(iso: string, p: Player): string {
-    return new Intl.DateTimeFormat("pt-BR", { timeZone: p.timeZone, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
   }
 
   /** Missão falhada: perde o AP que ela daria e 1 TP em cada atributo do que faltou. */

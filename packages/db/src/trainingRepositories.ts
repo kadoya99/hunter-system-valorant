@@ -70,8 +70,8 @@ export function buildTrainingRepositories(db: SqlDriver): {
       },
       async update(d) {
         await db.run(
-          `UPDATE daily_quests SET status = ?, items_json = ?, updated_at = ?, completed_at = ?, excuse_reason = ? WHERE id = ?`,
-          [d.status, JSON.stringify(d.items), d.updatedAt, d.completedAt, d.excuseReason, d.id],
+          `UPDATE daily_quests SET status = ?, items_json = ?, updated_at = ?, completed_at = ?, excuse_reason = ?, deadline_at = ? WHERE id = ?`,
+          [d.status, JSON.stringify(d.items), d.updatedAt, d.completedAt, d.excuseReason, d.deadlineAt, d.id],
         );
       },
       async get(id) {

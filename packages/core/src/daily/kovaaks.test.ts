@@ -13,11 +13,9 @@ import {
   streakView,
   type DailyQuest,
 } from "./daily.ts";
-import { zonedTimeToUtc } from "../time.ts";
 
 let n = 0;
 const ids = { next: () => `id-${++n}` };
-const TZ = "America/Sao_Paulo";
 /** Horário de São Paulo (UTC−3). */
 const sp = (day: string, hhmm: string) => new Date(`${day}T${hhmm}:00-03:00`);
 
@@ -25,7 +23,7 @@ function kovaaks(day = "2026-11-20", over: Partial<DailyQuest> = {}): DailyQuest
   return {
     ...buildKovaaks({
       playerId: "p", gameDay: day, now: sp(day, "08:00"), penalizable: true, ids,
-      unlockAt: zonedTimeToUtc(day, 19 * 60, TZ), deadlineAt: sp(day, "23:00"),
+      deadlineAt: sp(day, "23:00"),
     }),
     ...over,
   };
@@ -69,16 +67,11 @@ describe("rodízio do Kovaaks", () => {
   });
 });
 
-describe("Kovaaks libera às 19:00", () => {
-  it("unlockAt é 19:00 no fuso do jogador", () => {
-    expect(kovaaks("2026-11-20").unlockAt).toBe("2026-11-20T22:00:00.000Z");
-  });
-
-  it("recusa progresso às 18:59 e aceita às 19:00", () => {
+describe("Kovaaks libera na virada das 06:00", () => {
+  it("não tem horário de liberar e aceita progresso às 06:00", () => {
     const k = kovaaks("2026-11-20");
-    const item = k.items[0]!;
-    expect(() => logProgress(k, item.id, 5, sp("2026-11-20", "18:59"))).toThrow(/19:00/);
-    expect(logProgress(k, item.id, 5, sp("2026-11-20", "19:00")).items[0]!.progress).toBe(5);
+    expect(k.unlockAt).toBeNull();
+    expect(logProgress(k, k.items[0]!.id, 5, sp("2026-11-20", "06:00")).items[0]!.progress).toBe(5);
   });
 
   it("o aquecimento não tem horário de liberar", () => {

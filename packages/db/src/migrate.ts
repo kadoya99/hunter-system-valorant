@@ -6,6 +6,8 @@ import { m0004_valorant } from "./migrations/0004_valorant.ts";
 import { m0005_henrik } from "./migrations/0005_henrik.ts";
 import { m0006_only_competitive } from "./migrations/0006_only_competitive.ts";
 import { m0007_kovaaks } from "./migrations/0007_kovaaks.ts";
+import { m0008_reset_6h } from "./migrations/0008_reset_6h.ts";
+import { m0009_kovaaks_6h } from "./migrations/0009_kovaaks_6h.ts";
 
 export interface Migration {
   version: number;
@@ -22,6 +24,8 @@ export const MIGRATIONS: Migration[] = [
   { version: 5, name: "henrik", sql: m0005_henrik },
   { version: 6, name: "only_competitive", sql: m0006_only_competitive },
   { version: 7, name: "kovaaks", sql: m0007_kovaaks },
+  { version: 8, name: "reset_6h", sql: m0008_reset_6h },
+  { version: 9, name: "kovaaks_6h", sql: m0009_kovaaks_6h },
 ];
 
 export async function migrate(db: SqlDriver, migrations: Migration[] = MIGRATIONS): Promise<number[]> {

@@ -21,7 +21,6 @@ export function Awakening({ system, onDone }: Props) {
   );
   const [elo, setElo] = useState("Imortal 1");
   const [radiant, setRadiant] = useState(false);
-  const [wake, setWake] = useState("09:00");
   const [error, setError] = useState<string | null>(null);
   const [player, setPlayer] = useState<Player | null>(null);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -34,7 +33,7 @@ export function Awakening({ system, onDone }: Props) {
     e.preventDefault();
     setError(null);
     try {
-      setPlayer(await system.awaken({ name, timeZone, wakeTime: wake, baseline: parsed, valorantElo: elo, radiant }));
+      setPlayer(await system.awaken({ name, timeZone, baseline: parsed, valorantElo: elo, radiant }));
       setStep(4);
     } catch (err) {
       setError(errorMessage(err));
@@ -97,9 +96,7 @@ export function Awakening({ system, onDone }: Props) {
               <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={radiant} onChange={(e) => setRadiant(e.target.checked)} /> Já sou Radiant
               </label>
-              <label className="grid gap-1 text-xs text-muted">Que horas você costuma acordar? O dia do System começa nesse horário.
-                <input type="time" className="field" value={wake} onChange={(e) => setWake(e.target.value)} required />
-              </label>
+              <p className="text-xs text-muted">O dia do System vira às 06:00.</p>
               <p className="text-xs text-muted">Fuso detectado: {timeZone}</p>
             </div>
             {preview && (
